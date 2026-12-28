@@ -75,8 +75,7 @@ export function createApp(db: Database, config: Config, lookup?: Geocode) {
 
   const client = resolve('dist/client')
   app.use('/assets', express.static(resolve(client, 'assets'), { immutable: true, maxAge: '1y' }))
-  app.use(express.static(client, { index: false }))
-  app.get('/', (_req, res) => res.sendFile(resolve(client, 'index.html')))
+  app.use(express.static(client))
   app.use(handleError)
   return { app, close: () => store.close() }
 }
