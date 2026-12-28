@@ -235,7 +235,7 @@ test('map and list stay aligned through drop, hover, drag, reload and deletion',
   expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('pinboard.')))).toEqual([])
 })
 
-test('the last pin fades in place with its row and leaves the portrait completion state', async ({ page, account }) => {
+test('the last portrait pin, row, sheet and empty state share the Figma spring', async ({ page, account }) => {
   await login(page, account)
   const list = page.locator('#pin-rows')
   const title = list.getByText('No Result Found')
@@ -254,22 +254,28 @@ test('the last pin fades in place with its row and leaves the portrait completio
   await page.getByRole('button', { name: 'Delete Pin #1' }).click()
   await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
 
-  // Inspect the browser's actual opacity animations without sleeping through a short fade.
+  // Inspect the running animations instead of relying on wall-clock frame timing.
   const [exit] = await Promise.all([
     page.evaluate(async () => {
       const row = document.querySelector('.pin-row')!
       const image = document.querySelector('.map-marker img')!
+      const panel = document.querySelector('.pin-panel')!
       const startX = row.getBoundingClientRect().x
-      const fade = (el: Element) => el.getAnimations().find(({ effect }) =>
-        effect instanceof KeyframeEffect && effect.getKeyframes().at(-1)?.opacity === '0')
+      const fade = (el: Element, end: string) => el.getAnimations().find(({ effect }) =>
+        effect instanceof KeyframeEffect && effect.getKeyframes().at(-1)?.opacity === end)
       while (row.isConnected && image.isConnected) {
         await new Promise(requestAnimationFrame)
-        const rowFade = fade(row)
-        const pinFade = fade(image)
-        if (!rowFade || !pinFade) continue
+        const empty = panel.querySelector('.placeholder')?.parentElement
+        const rowFade = fade(row, '0')
+        const pinFade = fade(image, '0')
+        const emptyFade = empty && fade(empty, '1')
+        const sheet = panel.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'height')
+        if (!rowFade || !pinFade || !emptyFade || !sheet) continue
+        const timings = [rowFade, pinFade, emptyFade, sheet].map(a => a.effect!.getComputedTiming())
         const opacity = Number(getComputedStyle(row).opacity)
         if (opacity < 0.9) return {
-          durations: [rowFade, pinFade].map(animation => animation.effect!.getComputedTiming().duration),
+          durations: timings.map(t => Number(t.duration)),
+          easing: timings.map(t => t.easing),
           offset: row.getBoundingClientRect().x - startX,
           opacityGap: Math.abs(opacity - Number(getComputedStyle(image).opacity)),
         }
@@ -277,7 +283,10 @@ test('the last pin fades in place with its row and leaves the portrait completio
     }),
     page.getByRole('button', { name: 'Delete', exact: true }).click(),
   ])
-  expect(exit?.durations).toEqual([150, 150])
+  expect(exit).toBeDefined()
+  for (const duration of exit!.durations) expect(duration).toBeCloseTo(416.708, 0)
+  expect(new Set(exit!.easing).size).toBe(1)
+  expect(exit!.easing[0]).toMatch(/^linear\(/)
   expect(exit?.offset).toBe(0)
   expect(exit?.opacityGap).toBeLessThan(0.02)
   await expect(row).toHaveCount(0)
@@ -405,6 +414,38 @@ test('a failed tile layer offers a working retry without changing pins', async (
 test.describe('phone layouts', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Firefox does not provide mobile viewport emulation.')
   test.use({ viewport: { width: 414, height: 800 }, isMobile: true, hasTouch: true })
+
+  for (const [width, height] of [[414, 800], [896, 414]]) {
+    test(`a second tap on the trash target cancels deletion at ${width} × ${height}`, async ({ page, account }) => {
+      const address = '100 Flinders Street, Melbourne City Centre, City of Melbourne, Greater Melbourne, Victoria, 3000, Australia'
+      const original = await db.prisma.pin.create({ data: { userId: account.id, lat: -37.82, lng: 144.96, address } })
+      await page.setViewportSize({ width, height })
+      await login(page, account)
+      let deletes = 0
+      page.on('request', request => { if (request.method() === 'DELETE') deletes++ })
+      await page.locator('.map-marker').tap()
+      await expect(page.locator('.pin-address')).toHaveText(address, { useInnerText: true })
+      const trash = page.getByRole('button', { name: 'Delete Pin #1' })
+      const cancel = page.getByRole('button', { name: 'Cancel' })
+      await trash.tap({ trial: true })
+      const target = (await trash.boundingBox())!
+      const tap = () => page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2)
+      await tap()
+      await expect(cancel).toBeFocused()
+      const safe = (await cancel.boundingBox())!
+      const remove = (await page.getByRole('button', { name: 'Delete', exact: true }).boundingBox())!
+      expect(remove.x + remove.width).toBeLessThan(safe.x)
+      expect(safe.x).toBeLessThanOrEqual(target.x)
+      expect(safe.y).toBeLessThanOrEqual(target.y)
+      expect(safe.x + safe.width).toBeGreaterThanOrEqual(target.x + target.width)
+      expect(safe.y + safe.height).toBeGreaterThanOrEqual(target.y + target.height)
+      await tap()
+      await expect(trash).toBeFocused()
+      await expect(page.locator('.pin-address')).toHaveText(address, { useInnerText: true })
+      expect(deletes).toBe(0)
+      expect(await db.prisma.pin.findUnique({ where: { id: original.id } })).toEqual(original)
+    })
+  }
 
   test('portrait demo pins stay tappable near controls and keep their full address in the selected row', async ({ page, account }) => {
     await login(page, account)

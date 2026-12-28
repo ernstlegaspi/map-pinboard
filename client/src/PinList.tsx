@@ -4,7 +4,7 @@ import { Icon, Spinner } from './Icons'
 import type { Layout } from './Board'
 import type { BoardActions, Row } from './boardStore'
 import { formatAddress, formatPoint } from './coordinates'
-import { usePinFade } from './usePinFade'
+import { usePinMotion } from './pinMotion'
 
 interface Props {
   layout: Layout
@@ -96,8 +96,8 @@ function Address({ pin, index, ready, selected, retry }: {
 export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
   board, expanded, setExpanded, choose, preview }: Props) {
   const portrait = layout === 'portrait'
-  const fade = usePinFade()
-  const [confirm, setConfirm] = useState<string | null>(null)
+  const { fade, removal } = usePinMotion(layout)
+  const [confirm, setConfirm] = useState<{ key: string; height: number } | null>(null)
   const [deletedLastPin, setDeletedLastPin] = useState(false)
   const list = useRef<HTMLUListElement>(null)
   const previousSize = useRef(0)
@@ -152,7 +152,8 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
         ref={list} aria-busy={phase === 'loading'} onMouseLeave={() => preview(null)}>
         <AnimatePresence initial={false} mode="popLayout">
           {!pins.length && (
-            <motion.li key={'empty-' + phase} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+            <motion.li key={'empty-' + phase} initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: deletedLastPin ? removal : fade }}
               exit={{ opacity: 0 }} transition={fade}>
               <Placeholder phase={phase} search={layout === 'desktop' || (portrait && deletedLastPin)} />
             </motion.li>
@@ -161,10 +162,11 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
             const number = i + 1
             const title = 'Pin #' + number
             const busy = !ready || pin.status === 'saving'
-            const asking = confirm === pin.key
+            const asking = confirm?.key === pin.key
             return (
               <motion.li key={pin.key} layout="position" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }} transition={{ duration: 0.18, opacity: fade }}
+                exit={{ opacity: 0, transition: removal }} transition={{ duration: 0.18, opacity: fade }}
+                style={asking ? { minHeight: confirm.height } : undefined}
                 className="pin-row relative flex items-center" data-active={activeKey === pin.key}
                 data-selected={selectedKey === pin.key}
                 onMouseEnter={() => {
@@ -187,11 +189,11 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
                 {asking ? (
                   <div className="flex min-w-0 flex-1 items-center justify-between gap-2" role="group" aria-label={'Delete ' + title + '?'}>
                     <p className="text-sm font-medium">Delete {title}?</p>
-                    <div className="flex gap-1">
-                      <button autoFocus className="rounded-md px-2 py-2 text-sm text-neutral-600 hover:bg-neutral-100"
-                        onClick={event => cancel(event.currentTarget)}>Cancel</button>
-                      <button className="rounded-md bg-danger px-3 py-2 text-sm font-medium text-white hover:bg-red-700"
+                    <div className="flex shrink-0 gap-2">
+                      <button className="min-h-11 rounded-md bg-danger px-3 py-2 text-sm font-medium text-white hover:bg-red-700"
                         onClick={() => remove(pin)}>Delete</button>
+                      <button autoFocus className="min-h-11 rounded-md px-2 py-2 text-sm text-neutral-600 hover:bg-neutral-100"
+                        onClick={event => cancel(event.currentTarget)}>Cancel</button>
                     </div>
                   </div>
                 ) : (
@@ -212,7 +214,10 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
                     <button className="delete-button relative z-10 grid size-10 shrink-0 place-items-center rounded-full
                       border border-[#d8d8da] bg-white text-[#ff3838] transition-colors hover:border-red-200
                       hover:bg-red-50 disabled:opacity-50" aria-label={'Delete ' + title} disabled={busy}
-                      onClick={() => setConfirm(pin.key)}>
+                      onClick={event => {
+                        // Keep Cancel over the trash target even when the original address wraps.
+                        setConfirm({ key: pin.key, height: event.currentTarget.closest('li')!.offsetHeight })
+                      }}>
                       <Icon name="trash" />
                     </button>
                   </>

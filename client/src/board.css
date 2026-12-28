@@ -70,6 +70,10 @@
   --sheet: min(240px, 38dvh);
 }
 .board[data-layout="portrait"][data-populated="true"] { --sheet: min(320px, 44dvh); }
+/* The last row stays mounted during its exit. Move the sheet and its controls together. */
+.board[data-layout="portrait"][data-populated="false"]:has(.pin-row) {
+  --sheet-transition: var(--pin-removal);
+}
 .board[data-layout="portrait"] .pin-panel {
   top: auto;
   left: 0;
@@ -80,14 +84,14 @@
   max-height: calc(100% - 24px);
   padding-bottom: env(safe-area-inset-bottom);
   border-radius: 12px 12px 0 0;
-  transition: height .26s cubic-bezier(.22, .8, .32, 1);
+  transition: height var(--sheet-transition, .26s cubic-bezier(.22, .8, .32, 1));
   box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 6%);
 }
 .board[data-layout="portrait"][data-expanded="true"] .pin-panel { height: calc(100% - 24px); }
 .sheet-handle { height: 64px; padding-top: 24px; }
 .sheet-handle:focus-visible { outline-offset: -4px; }
 .board[data-expanded="true"] .credits { bottom: auto; top: 0; z-index: 15; }
-.credits { bottom: var(--sheet); transition: bottom .25s; }
+.credits { bottom: var(--sheet); transition: bottom var(--sheet-transition, .25s); }
 @media (max-width: 359px), (min-width: 521px) and (max-width: 760px) and (orientation: landscape) {
   .pin-row { gap: 10px; padding-inline: 12px; }
   .pin-badge { height: 32px; width: 32px; font-size: 13px; }
@@ -144,7 +148,7 @@
   z-index: 700;
   right: var(--control-right);
   bottom: calc(var(--sheet) + 30px);
-  transition: bottom .25s;
+  transition: bottom var(--sheet-transition, .25s);
 }
 .zoom-buttons button {
   height: 36px;

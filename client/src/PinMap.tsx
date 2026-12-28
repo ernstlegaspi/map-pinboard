@@ -9,7 +9,7 @@ import type { BoardActions, Row } from './boardStore'
 import { formatAddress, formatPoint } from './coordinates'
 import { Icon, Spinner } from './Icons'
 import { placeControl, placeTooltip } from './mapPlacement'
-import { usePinFade } from './usePinFade'
+import { usePinMotion } from './pinMotion'
 
 type MapProps = {
   layout: Layout
@@ -60,7 +60,7 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
   const marker = useRef<L.Marker>(null)
   const { host, icon } = useMemo(() => markerFor(layout).createIcon(), [layout])
   const present = useIsPresent()
-  const fade = usePinFade()
+  const { fade, removal } = usePinMotion(layout)
   const position = useMemo(() => L.latLng(pin.lat, pin.lng), [pin.lat, pin.lng])
   const primary = active?.key === pin.key
   const draggable = present && ready && pin.status !== 'saving'
@@ -112,7 +112,7 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
     >
       {createPortal(
         <motion.img src="/MapPin.svg" alt="" draggable={false} initial={false}
-          animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade} />,
+          animate={{ opacity: 1 }} exit={{ opacity: 0, transition: removal }} transition={fade} />,
         host,
       )}
     </Marker>

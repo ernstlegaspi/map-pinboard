@@ -6,6 +6,7 @@ import { createBoard, type Row } from './boardStore'
 import { Icon } from './Icons'
 import { PinList } from './PinList'
 import { PinMap } from './PinMap'
+import { sheetMotion } from './pinMotion'
 import './board.css'
 
 export type Layout = 'desktop' | 'portrait' | 'landscape'
@@ -73,7 +74,7 @@ export default function Board({ account, onSignedOut }: { account: Account; onSi
   const portrait = layout === 'portrait'
 
   return (
-    <div className="board flex h-dvh min-h-0 flex-col overflow-hidden" data-layout={layout}
+    <div className="board flex h-dvh min-h-0 flex-col overflow-hidden" data-layout={layout} style={portrait ? sheetMotion : undefined}
       data-populated={pins.length > 0} data-expanded={expanded}>
       <header className="app-header relative z-30 flex shrink-0 items-center justify-center bg-white">
         <h1 className="flex items-center gap-[var(--brand-gap)] leading-[1.4] font-medium">
