@@ -30,7 +30,8 @@ Open [127.0.0.1:5173](http://127.0.0.1:5173) and sign in with `REVIEWER_EMAIL` a
 
 - **Client** — React, TypeScript, Tailwind CSS, Zustand, React Leaflet and Framer Motion. The map and list share one collection. The board supports keyboard navigation, reduced motion and a portrait sheet that collapses when a pin is selected.
 - **Server** — Express validates requests with Zod. Argon2id protects passwords. PostgreSQL holds sessions and each account’s pins. The browser receives an HTTP-only session cookie. Every pin operation checks ownership.
-- **Persistence** — PostgreSQL is authoritative. A per-account `localStorage` cache shows the last confirmed pins while the list loads. If loading fails, the snapshot stays read-only until retry. Logout clears the cache.
+- **Persistence** — PostgreSQL is authoritative. A per-account `localStorage` cache shows the last confirmed pins while the list loads. If loading fails, the snapshot stays read-only until retry.
+- **Returning to a tab** — The board stays hidden while Express verifies the session. Retry a failed check to resume the same map view. Logout and confirmed expiry clear cached pins and pending address lookups. Switching accounts keeps only the current account’s data in browser storage.
 - **Addresses** — Coordinates save first. On refresh, the tab reads unfinished lookups from `sessionStorage`. It resumes a lookup only if the pin is unchanged and still needs an address. Failed lookups offer a manual retry. A delayed result cannot overwrite a newer position. Deletion requires confirmation and rolls back on failure.
 
 ## Checks

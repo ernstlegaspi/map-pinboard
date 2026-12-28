@@ -95,6 +95,103 @@ test('login and logout update other tabs sharing the session', async ({ page, ac
   await other.close()
 })
 
+test('an expired session clears the pin list in idle tabs and removes only pinboard data', async ({ page, account }) => {
+  await login(page, account)
+  await page.mouse.click(710, 390)
+  await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+  await page.locator('.map-marker').click()
+  await expect(page.getByRole('tooltip')).toBeVisible()
+  const other = await page.context().newPage()
+  await other.goto('/')
+  await expect(other.locator('.pin-row')).toContainText('100 Flinders Street')
+  await page.evaluate(id => {
+    sessionStorage.setItem('pinboard.v1.' + id + '.lookups', '["old"]')
+    localStorage.setItem('unrelated', 'keep')
+    sessionStorage.setItem('unrelated', 'keep')
+  }, account.id)
+
+  // Simulate the server expiring this session without a browser logout event.
+  await db.prisma.session.deleteMany({ where: { sess: { path: ['user', 'id'], equals: account.id } } })
+  await other.reload()
+  for (const tab of [other, page]) {
+    await expect(tab.getByText('Account Login')).toBeVisible()
+    await expect(tab.locator('.pin-row, .map-marker, [role="tooltip"]')).toHaveCount(0)
+  }
+  expect(await page.evaluate(() => [Object.keys(localStorage), Object.keys(sessionStorage)]))
+    .toEqual([['unrelated'], ['unrelated']])
+  await other.close()
+  await login(page, account)
+  await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+})
+
+test('returning to the board protects pins during a failed session check and supports retry', async ({ page, account }) => {
+  await login(page, account)
+  await page.mouse.click(710, 390)
+  await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+  await page.locator('.map-marker').click()
+  const tooltip = page.getByRole('tooltip')
+  await expect(tooltip).toContainText('100 Flinders Street')
+  const original = await page.locator('.map-marker').boundingBox()
+  const hold = Promise.withResolvers<void>()
+  await page.route('**/api/auth/me', async route => {
+    await hold.promise
+    await route.abort()
+  }, { times: 1 })
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(page.getByText('Just a moment...')).toBeVisible()
+    await expect(page.locator('.pin-row')).toBeHidden()
+    await expect(page.locator('.map-card')).toBeHidden()
+  } finally {
+    hold.resolve()
+  }
+  await expect(page.getByRole('alert')).toContainText('Unable to reach the server')
+  await expect(page.locator('.pin-row')).toBeHidden()
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(tooltip).toContainText('100 Flinders Street')
+  await expect(page.locator('.pin-row')).toBeVisible()
+  expect(await page.locator('.map-marker').boundingBox()).toEqual(original)
+
+  await db.prisma.session.deleteMany({ where: { sess: { path: ['user', 'id'], equals: account.id } } })
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByText('Account Login')).toBeVisible()
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([])
+})
+
+test('restoring a tab after an account switch keeps only the current account’s pins', async ({ page, account }) => {
+  await login(page, account)
+  await page.mouse.click(710, 390)
+  await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+  const email = randomUUID() + '@example.test'
+  const password = randomUUID()
+  const user = await db.prisma.user.create({
+    data: { email, passwordHash: await hash(password),
+      pins: { create: { lat: -37.82, lng: 144.96, address: 'Second account' } } },
+  })
+  try {
+    // The session cookie changed while the suspended page missed the notification.
+    const response = await page.request.post('/api/auth/login', {
+      headers: { 'X-Pinboard': '1' }, data: { email, password },
+    })
+    expect(response.status()).toBe(200)
+    await page.evaluate(id => {
+      sessionStorage.setItem('pinboard.v1.' + id + '.lookups', '["old"]')
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    }, account.id)
+    await expect(page.locator('.pin-row')).toHaveCount(1)
+    await expect(page.locator('.pin-row')).toContainText('Second account')
+    await expect(page.locator('.map-marker')).toHaveCount(1)
+    expect(await page.evaluate(() => [Object.keys(localStorage), Object.keys(sessionStorage)]))
+      .toEqual([['pinboard.v1.' + user.id], []])
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await expect(page.getByText('Account Login')).toBeVisible()
+    await login(page, account)
+    await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+  } finally {
+    await db.prisma.user.delete({ where: { id: user.id } })
+  }
+})
+
 test('loading and empty pin lists match the three Figma layouts', async ({ page, account }) => {
   const frames = [
     { width: 1440, height: 900, loadingY: 236, titleY: 244, captionY: 270 },

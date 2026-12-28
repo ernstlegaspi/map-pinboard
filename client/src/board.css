@@ -1,5 +1,10 @@
 @reference "./styles.css";
 
+/* Keep Leaflet's viewport size stable during session checks. The tooltip also
+   sets visibility inline, so conceal the entire subtree. */
+.session-board[inert] { position: fixed; inset: 0; }
+.session-board[inert], .session-board[inert] * { visibility: hidden !important; }
+
 .board {
   --header-height: 52px;
   --brand-gap: 12px;

@@ -23,9 +23,8 @@ export function createBoard(userId: string, signedOut: () => void) {
   let active = false
 
   function expire() {
+    if (!active) return
     active = false
-    writeCache(userId, null)
-    writeLookups(userId, [])
     signedOut()
   }
 

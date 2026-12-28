@@ -1,6 +1,27 @@
 import type { Pin } from '../../shared/models'
 
-const key = (userId: string) => 'pinboard.v1.' + userId
+const prefix = 'pinboard.v1.'
+const key = (userId: string) => prefix + userId
+
+// A session can expire while the app is closed. Only keep the confirmed owner's
+// snapshot and interrupted lookups, even if the previous owner never logged out.
+export function clearStalePins(userId?: string) {
+  let removedSharedPins = false
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[name]
+      const keep = userId && key(userId) + (name === 'sessionStorage' ? '.lookups' : '')
+      for (const entry of Object.keys(storage)) {
+        if (!entry.startsWith(prefix) || entry === keep) continue
+        storage.removeItem(entry)
+        if (name === 'localStorage') removedSharedPins = true
+      }
+    } catch {
+      // Either storage area can be unavailable independently.
+    }
+  }
+  return removedSharedPins
+}
 
 function valid(pin: Pin) {
   return pin && typeof pin.id === 'string' && /^[0-9a-f-]{36}$/i.test(pin.id)
@@ -19,10 +40,9 @@ export function readCache(userId: string): Pin[] {
   }
 }
 
-export function writeCache(userId: string, pins: Pin[] | null) {
+export function writeCache(userId: string, pins: Pin[]) {
   try {
-    if (pins) localStorage.setItem(key(userId), JSON.stringify(pins))
-    else localStorage.removeItem(key(userId))
+    localStorage.setItem(key(userId), JSON.stringify(pins))
   } catch {
     // Browsers can block storage. PostgreSQL remains authoritative.
   }
