@@ -75,13 +75,19 @@ function Placeholder({ phase, desktop }: { phase: Props['phase']; desktop: boole
   </div>
 }
 
-function Address({ pin, index, ready, retry }: { pin: Row; index: number; ready: boolean; retry: () => void }) {
+function Address({ pin, index, ready, selected, retry }: {
+  pin: Row; index: number; ready: boolean; selected: boolean; retry: () => void
+}) {
   const label = pin.status === 'saving' ? 'Saving…' : pin.status === 'locating' ? 'Finding address…' : ''
-  if (pin.address || label) return (
-    <span className="block truncate text-xs leading-[17px] text-muted" title={pin.address ?? undefined}>
-      {pin.address ? formatAddress(pin.address, true) : label}
-    </span>
-  )
+  if (pin.address || label) {
+    const summary = pin.address ? formatAddress(pin.address, true) : label
+    return (
+      <span className="pin-address block truncate text-xs leading-[17px] text-muted" title={pin.address ?? undefined}>
+        {summary}
+        {selected && pin.address && <span className="hidden">{formatAddress(pin.address).slice(summary.length)}</span>}
+      </span>
+    )
+  }
   return <button className="relative z-10 block text-left text-xs leading-[17px] text-primary hover:underline"
     aria-label={'Retry address for Pin #' + index} disabled={!ready} onClick={retry}>No address · Retry</button>
 }
@@ -183,7 +189,8 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
                           <Icon name="location" size={12} />{formatPoint(pin)}
                         </span>
                       </button>
-                      <Address {...{ pin, index: number, ready }} retry={() => void board.resolveAddress(pin)} />
+                      <Address {...{ pin, index: number, ready }} selected={selectedKey === pin.key}
+                        retry={() => void board.resolveAddress(pin)} />
                     </div>
                     <button className="delete-button relative z-10 grid size-10 shrink-0 place-items-center rounded-full
                       border border-[#d8d8da] bg-white text-[#ff3838] transition-colors hover:border-red-200

@@ -136,6 +136,54 @@ test('loading and empty pin lists match the three Figma layouts', async ({ page,
   }
 })
 
+test('hover follows the six demo pins without covering another marker', async ({ page, account }) => {
+  await login(page, account)
+  const rows = page.locator('.pin-row')
+  const markers = page.locator('.map-marker')
+  const tooltip = page.getByRole('tooltip')
+  const points = [[712, 296], [818, 401], [842, 509], [1025, 488], [949, 569], [949, 373]]
+  for (const [i, [x, y]] of points.entries()) {
+    await page.mouse.click(x, y)
+    await expect(rows.nth(i)).toContainText('100 Flinders Street')
+  }
+  const markerPositions = () => markers.evaluateAll(els => els.map(el => {
+    const { x, y } = el.getBoundingClientRect()
+    return [x, y]
+  }))
+  const initial = await markerPositions()
+  const overlaps = () => tooltip.evaluate(card => {
+    const a = card.getBoundingClientRect()
+    return [...document.querySelectorAll('.map-marker, .zoom-buttons, .pin-panel')].filter(el => {
+      const b = el.getBoundingClientRect()
+      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    }).map(el => el.getAttribute('aria-label') || el.className)
+  })
+  for (const number of [1, 2, 3, 4, 5, 6, 4, 3, 2, 1]) {
+    const row = rows.nth(number - 1)
+    await row.hover()
+    await expect(tooltip).toHaveCount(1)
+    await expect(tooltip).toContainText('Pin #' + number)
+    await expect(row).toHaveCSS('background-color', 'rgb(248, 249, 251)')
+    await expect(tooltip).toHaveCSS('height', '66px')
+    await expect(tooltip).toBeInViewport({ ratio: 1 })
+    expect(await overlaps()).toEqual([])
+    if (number === 3) expect((await tooltip.boundingBox())!.x).toBeLessThan(points[2][0])
+  }
+  await expect(tooltip.locator('span')).toHaveCSS('color', 'rgb(115, 116, 120)')
+  await expect(tooltip).toHaveCSS('padding', '8px 12px 12px')
+  await expect(rows.first()).toHaveCSS('transition-duration', '0.05s')
+  expect(await tooltip.boundingBox()).toMatchObject({ x: 741, y: 231 })
+  expect(await markerPositions()).toEqual(initial)
+  await page.mouse.move(530, 200)
+  await expect(tooltip).toHaveCount(0)
+  await markers.nth(2).hover()
+  await expect(tooltip).toContainText('Pin #3')
+  await rows.nth(2).getByRole('button', { name: 'Show Pin #3 on map' }).click()
+  await expect(tooltip).toContainText('100 Flinders Street, Melbourne, Victoria, Australia')
+  await expect(rows.nth(2).locator('.pin-address')).toHaveText('100 Flinders Street, Melbourne', { useInnerText: true })
+  expect(await overlaps()).toEqual([])
+})
+
 test('map and list stay aligned through drop, hover, drag, reload and deletion', async ({ page, account }) => {
   await login(page, account)
   const rows = page.locator('.pin-row')
@@ -256,6 +304,24 @@ test('a failed tile layer offers a working retry without changing pins', async (
 test.describe('phone layouts', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Firefox does not provide mobile viewport emulation.')
   test.use({ viewport: { width: 414, height: 800 }, isMobile: true, hasTouch: true })
+
+  test('a tight landscape map keeps the address in the list when the full tooltip cannot fit', async ({ page, account }) => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await login(page, account)
+    await page.touchscreen.tap(430, 178)
+    await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+    await page.getByRole('button', { name: 'Show Pin #1 on map' }).tap()
+    const card = page.getByRole('tooltip')
+    const address = page.locator('.pin-address')
+    await expect(card).toBeInViewport({ ratio: 1 })
+    await expect(card).toHaveCSS('height', '66px')
+    await expect(address).toHaveText('100 Flinders Street, Melbourne, Victoria, Australia', { useInnerText: true })
+    await expect(address).toHaveCSS('white-space', 'normal')
+    await page.setViewportSize({ width: 896, height: 414 })
+    await expect(card.locator('p')).toBeVisible()
+    await expect(address).toHaveCSS('white-space', 'nowrap')
+    await expect(address).toHaveText('100 Flinders Street, Melbourne', { useInnerText: true })
+  })
 
   test('short landscape login fits, and the first pin stays above the growing sheet', async ({ page, account }) => {
     await page.setViewportSize({ width: 568, height: 320 })

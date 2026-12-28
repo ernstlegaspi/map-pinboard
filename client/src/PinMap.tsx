@@ -7,6 +7,7 @@ import type { Layout } from './Board'
 import type { BoardActions, Row } from './boardStore'
 import { formatAddress, formatPoint } from './coordinates'
 import { Icon, Spinner } from './Icons'
+import { placeTooltip } from './tooltip'
 
 type MapProps = {
   layout: Layout
@@ -20,15 +21,26 @@ type MapProps = {
   preview: (key: string | null) => void
 }
 
-const pinIcon = L.divIcon({
-  className: 'map-marker',
-  html: '<img alt="" src="/MapPin.svg" width="30" height="44" draggable="false"/>',
-  iconSize: [30, 44], iconAnchor: [15, 39],
-})
-const smallIcon = L.divIcon({
-  ...pinIcon.options,
-  iconSize: [20, 29], iconAnchor: [10, 26],
-})
+function markerStyle(width: number, height: number, anchorY: number) {
+  return {
+    icon: L.divIcon({
+      className: 'map-marker',
+      html: '<img alt="" src="/MapPin.svg" width="30" height="44" draggable="false"/>',
+      iconSize: [width, height], iconAnchor: [width / 2, anchorY],
+    }),
+    // Reserve the marker image and a little space around its shadow.
+    bounds({ x, y }: L.Point) {
+      return {
+        left: x - width / 2 - 4, right: x + width / 2 + 4,
+        top: y - anchorY - 4, bottom: y - anchorY + height + 4,
+      }
+    },
+  }
+}
+
+const pinMarker = markerStyle(30, 44, 39)
+const smallMarker = markerStyle(20, 29, 26)
+const markerFor = (layout: Layout) => layout === 'landscape' ? smallMarker : pinMarker
 const initial: Record<Layout, { center: [number, number]; zoom: number }> = {
   desktop: { center: [-37.877, 144.965], zoom: 11 },
   portrait: { center: [-37.902, 145.025], zoom: 11 },
@@ -48,7 +60,7 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
   }, [index, pin, layout])
 
   return (
-    <Marker position={position} ref={marker} icon={layout === 'landscape' ? smallIcon : pinIcon}
+    <Marker position={position} ref={marker} icon={markerFor(layout).icon}
       draggable={draggable} autoPan autoPanPadding={[48, 48]} autoPanOnFocus={false}
       opacity={active && !primary && layout !== 'desktop' ? 0.4 : 1}
       zIndexOffset={primary ? 1000 : 0} bubblingMouseEvents={false}
@@ -142,45 +154,73 @@ function MapEvents({ board, ready, choose, expanded, layout, pins }: MapProps) {
 }
 
 // Keep cards in the visible portion of the map, including above the phone sheet.
-function Card({ pin, index, selected, layout }: { pin: Row; index: number; selected: boolean; layout: Layout }) {
+function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected: boolean; layout: Layout }) {
   const map = useMap()
   const reduced = useReducedMotion()
   const el = useRef<HTMLDivElement>(null)
   const { lat, lng } = pin
 
+  // Only a deliberate selection may pan the map. A hover never moves the pins.
   useLayoutEffect(() => {
-    const card = el.current!
-    const tip = layout === 'landscape' ? 13 : 19
-    function position() {
-      const p = map.latLngToContainerPoint([lat, lng])
-      const { left, right, top, bottom } = visibleBounds(map, layout)
-      card.style.maxWidth = Math.max(150, right - left) + 'px'
-      const w = card.offsetWidth
-      const h = card.offsetHeight
-      const x = p.x + 24 + w <= right ? p.x + 24 : p.x - w - 24
-      let y = p.y - tip - h / 2
-      const fits = x >= left && x + w <= right
-      if (!fits) y = p.y - h - 48 > top ? p.y - h - 48 : p.y + 10
-      card.style.left = Math.max(left, Math.min(fits ? x : p.x - w / 2, right - w)) + 'px'
-      card.style.top = Math.max(top, Math.min(y, bottom - h)) + 'px'
-      card.style.visibility = p.x < left - 10 || p.y < top || p.x > right + 10 || p.y > bottom + 18 ? 'hidden' : 'visible'
-    }
+    if (!selected) return
     const { left, right, top, bottom } = visibleBounds(map, layout)
     const target = map.latLngToContainerPoint([lat, lng])
-    if (selected && (target.x < left + 18 || target.x > right - 18 || target.y < top + 42 || target.y > bottom - 8)) {
+    if (target.x < left + 18 || target.x > right - 18 || target.y < top + 42 || target.y > bottom - 8) {
       map.panBy([target.x - (left + right) / 2, target.y - (top + bottom) / 2],
         { animate: !reduced, duration: 0.28 })
     }
-    position()
-    map.on('move zoom resize', position)
-    return () => { map.off('move zoom resize', position) }
-  }, [map, lat, lng, layout, selected, reduced, pin.address])
+  }, [map, lat, lng, layout, selected, reduced])
 
-  return <motion.div ref={el} className="map-card pointer-events-none absolute rounded-lg bg-white px-3 py-2"
-    initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}
-    transition={{ duration: 0.14 }} role="tooltip">
-    <strong className="block text-lg leading-[25px] font-medium">Pin #{index}</strong>
-    <span className="mt-1 flex items-center gap-1 text-xs leading-[17px] whitespace-nowrap text-muted">
+  useLayoutEffect(() => {
+    const card = el.current!
+    const marker = markerFor(layout)
+    const controls = map.getContainer().querySelector<HTMLElement>('.zoom-buttons')
+    function position() {
+      const anchor = map.latLngToContainerPoint(pin)
+      const bounds = visibleBounds(map, layout)
+      const { left, right, top, bottom } = bounds
+      if (anchor.x < left - 10 || anchor.y < top || anchor.x > right + 10 || anchor.y > bottom + 18) {
+        card.style.visibility = 'hidden'
+        return
+      }
+      const obstacles = pins.map(p => marker.bounds(map.latLngToContainerPoint(p)))
+        .filter(r => r.right > left && r.left < right && r.bottom > top && r.top < bottom)
+      if (controls) obstacles.push({
+        left: controls.offsetLeft - 4, top: controls.offsetTop - 4,
+        right: controls.offsetLeft + controls.offsetWidth + 4, bottom: controls.offsetTop + controls.offsetHeight + 4,
+      })
+      const fit = () => placeTooltip({
+        bounds, anchor, layout, obstacles, width: Math.ceil(card.getBoundingClientRect().width), height: card.offsetHeight,
+      })
+      card.style.maxWidth = Math.max(0, right - left) + 'px'
+      card.removeAttribute('data-compact')
+      let spot = fit()
+      if (!spot && selected && pin.address) {
+        // Keep the full address in the selected row if only the short card fits.
+        card.setAttribute('data-compact', '')
+        spot = fit()
+      }
+      card.style.visibility = spot ? 'visible' : 'hidden'
+      if (spot) {
+        card.style.left = spot.x + 'px'
+        card.style.top = spot.y + 'px'
+      }
+    }
+    position()
+    const observer = new ResizeObserver(position)
+    observer.observe(card)
+    map.on('move zoom resize', position)
+    return () => {
+      observer.disconnect()
+      map.off('move zoom resize', position)
+    }
+  }, [map, pin, pins, layout, selected])
+
+  return <motion.div key={pin.key} ref={el} className="map-card pointer-events-none absolute rounded-lg bg-white px-3 pt-2 pb-3"
+    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    transition={{ duration: reduced ? 0 : 0.05, ease: 'easeOut' }} role="tooltip">
+    <strong className="block text-lg leading-[25px] font-medium">Pin #{pins.indexOf(pin) + 1}</strong>
+    <span className="mt-1 flex items-center gap-1 text-xs leading-[17px] text-muted">
       <Icon name="location" size={12} />{formatPoint(pin)}
     </span>
     {selected && pin.address && <p className="mt-1 max-w-[214px] text-xs leading-4 wrap-anywhere text-neutral-600">
@@ -254,8 +294,7 @@ export function PinMap(props: MapProps) {
       <MapEvents {...props} />
       {pins.map((pin, i) => <MapPin key={pin.key} {...props} pin={pin} index={i + 1} />)}
       <AnimatePresence>
-        {active && !expanded && <Card key={active.key} pin={active} layout={layout}
-          index={pins.indexOf(active) + 1} selected={active.key === selected} />}
+        {active && !expanded && <Card pin={active} pins={pins} layout={layout} selected={active.key === selected} />}
       </AnimatePresence>
       <MapControls />
     </MapContainer>
