@@ -61,12 +61,17 @@ function SheetHandle({ expanded, setExpanded }: Pick<Props, 'expanded' | 'setExp
 }
 
 function Placeholder({ phase, desktop }: { phase: Props['phase']; desktop: boolean }) {
+  const iconGap = desktop ? 'mt-5' : 'mt-2.5'
   return <div role="status" className="placeholder flex flex-col items-center text-center text-muted">
-    {phase === 'loading' ? <Spinner /> : <Icon name={desktop ? 'search' : 'outline'} />}
-    <p className="text-base leading-[22px] font-semibold">
+    {phase === 'loading' ? <Spinner /> : (
+      <Icon name={desktop ? 'search' : 'outline'} className={phase === 'ready' ? 'text-[#89898a]' : undefined} />
+    )}
+    <p className={`text-base leading-[22px] font-semibold ${phase === 'loading' ? 'mt-3' : iconGap}`}>
       {phase === 'loading' ? 'Just a moment...' : phase === 'failed' ? 'Couldn’t load pins' : 'No Result Found'}
     </p>
-    {phase === 'ready' && <p className="mt-1 text-xs leading-[17px]">Your map pin list will show in here.</p>}
+    {phase === 'ready' && (
+      <p className={`text-xs leading-[17px] ${desktop ? 'mt-1' : 'mt-0.5'}`}>Your map pin list will show in here.</p>
+    )}
   </div>
 }
 

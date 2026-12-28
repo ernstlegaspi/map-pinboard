@@ -33,7 +33,6 @@
   line-height: 28px;
 }
 .placeholder { padding-top: 64px; }
-.placeholder > svg { margin-bottom: 20px; }
 .pin-rows { scrollbar-width: thin; scrollbar-color: #dbdce0 transparent; }
 .pin-row {
   min-height: 86px;
@@ -64,7 +63,6 @@
 .board:not([data-layout="desktop"]) .app-header { font-size: 16px; }
 .board:not([data-layout="desktop"]) h1 { font-weight: 600; }
 .board:not([data-layout="desktop"]) .placeholder { padding-top: 32px; }
-.board:not([data-layout="desktop"]) .placeholder > svg { margin-bottom: 10px; }
 .board[data-layout="landscape"] .pin-panel { bottom: 0; border-radius: 12px 12px 0 0; }
 .board[data-layout="portrait"] {
   --sheet: min(240px, 38dvh);

@@ -95,6 +95,47 @@ test('login and logout update other tabs sharing the session', async ({ page, ac
   await other.close()
 })
 
+test('loading and empty pin lists match the three Figma layouts', async ({ page, account }) => {
+  const frames = [
+    { width: 1440, height: 900, loadingY: 236, titleY: 244, captionY: 270 },
+    { width: 414, height: 800, loadingY: 692, titleY: 690, captionY: 714 },
+    { width: 896, height: 414, loadingY: 198, titleY: 196, captionY: 220 },
+  ]
+  const list = page.locator('#pin-rows')
+  const loading = list.getByText('Just a moment...')
+  const title = list.getByText('No Result Found')
+  const caption = list.getByText('Your map pin list will show in here.')
+  const muted = 'rgb(115, 116, 120)'
+  await login(page, account)
+
+  // Hold a real list request so even a fast local response exposes the loading frame.
+  const pending = Promise.withResolvers<void>()
+  await page.route('**/api/pins', async route => {
+    await pending.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await page.reload()
+    await expect(loading).toHaveCSS('color', muted)
+    await expect(list.locator('svg')).toHaveCSS('color', 'rgb(44, 113, 246)')
+    for (const { width, height, loadingY } of frames) {
+      await page.setViewportSize({ width, height })
+      await expect.poll(async () => (await loading.boundingBox())?.y).toBe(loadingY)
+    }
+  } finally {
+    pending.resolve()
+  }
+  await expect(loading).toHaveCount(0)
+  await expect(title).toHaveCSS('color', muted)
+  await expect(caption).toHaveCSS('color', muted)
+  for (const { width, height, titleY, captionY } of frames) {
+    await page.setViewportSize({ width, height })
+    await expect.poll(async () => (await title.boundingBox())?.y).toBe(titleY)
+    await expect.poll(async () => (await caption.boundingBox())?.y).toBe(captionY)
+    await expect(list.locator('svg')).toHaveCSS('color', 'rgb(137, 137, 138)')
+  }
+})
+
 test('map and list stay aligned through drop, hover, drag, reload and deletion', async ({ page, account }) => {
   await login(page, account)
   const rows = page.locator('.pin-row')
