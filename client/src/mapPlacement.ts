@@ -3,16 +3,20 @@ import type { Layout } from './Board'
 type Point = { x: number; y: number }
 type Rect = { left: number; top: number; right: number; bottom: number }
 
-type Placement = {
+type Space = {
   bounds: Rect
-  anchor: Point
   width: number
   height: number
   obstacles: Rect[]
-  layout: Layout
 }
 
-export function placeTooltip({ bounds, anchor, width, height, obstacles, layout }: Placement) {
+type Placement = Space & {
+  anchor: Point
+  layout: Layout
+  adjacentOnly?: boolean
+}
+
+export function placeTooltip({ bounds, anchor, width, height, obstacles, layout, adjacentOnly }: Placement) {
   const { left, top, right, bottom } = bounds
   const maxX = right - width
   const maxY = bottom - height
@@ -35,21 +39,39 @@ export function placeTooltip({ bounds, anchor, width, height, obstacles, layout 
   const clear = preferred.find(({ x, y }) =>
     x >= left && x <= maxX && y >= top && y <= maxY &&
     obstacles.every(r => x >= r.right || x + width <= r.left || y >= r.bottom || y + height <= r.top))
-  if (clear) return clear
+  if (clear || adjacentOnly) return clear ?? null
+  return nearestSpace({ bounds, width, height, obstacles }, { x: centerX, y: sideY })
+}
 
+// Keep controls against their usual edge, moving inward only if the whole edge is occupied.
+export function placeControl(space: Space, edge: 'bottom' | 'right') {
+  const { bounds, width, height } = space
+  const corner = { x: bounds.right - width, y: bounds.bottom - height }
+  const strip = edge === 'right' ? { ...bounds, left: corner.x } : { ...bounds, top: corner.y }
+  const dock = nearestSpace({ ...space, bounds: strip }, corner)
+  return dock ?? nearestSpace(space, corner) ?? corner
+}
+
+function nearestSpace({ bounds, width, height, obstacles }: Space, target: Point) {
+  const { left, top, right, bottom } = bounds
+  const maxY = bottom - height
+  const maxX = right - width
+  if (maxX < left || maxY < top) return null
+  if (obstacles.every(r => target.x >= r.right || target.x + width <= r.left ||
+    target.y >= r.bottom || target.y + height <= r.top)) return target
   // In a cluster, a free slot can start at the map edge or against an obstacle.
   // Scan those horizontal bands for the closest open interval.
   const sorted = [...obstacles].sort((a, b) => a.left - b.left)
   let best: Point | null = null
   let distance = Infinity
-  const bands = new Set([sideY, top, maxY, ...sorted.flatMap(r => [r.top - height, r.bottom])])
+  const bands = new Set([target.y, top, maxY, ...sorted.flatMap(r => [r.top - height, r.bottom])])
   for (const y of bands) {
-    if (y < top || y > maxY || (y - sideY) ** 2 >= distance) continue
+    if (y < top || y > maxY || (y - target.y) ** 2 >= distance) continue
     let start = left
     function consider(end: number) {
       if (end - start < width) return
-      const x = Math.max(start, Math.min(centerX, end - width))
-      const score = (x - centerX) ** 2 + (y - sideY) ** 2
+      const x = Math.max(start, Math.min(target.x, end - width))
+      const score = (x - target.x) ** 2 + (y - target.y) ** 2
       if (score < distance) {
         best = { x, y }
         distance = score

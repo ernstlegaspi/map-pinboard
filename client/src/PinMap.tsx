@@ -8,7 +8,7 @@ import type { Layout } from './Board'
 import type { BoardActions, Row } from './boardStore'
 import { formatAddress, formatPoint } from './coordinates'
 import { Icon, Spinner } from './Icons'
-import { placeTooltip } from './tooltip'
+import { placeControl, placeTooltip } from './mapPlacement'
 import { usePinFade } from './usePinFade'
 
 type MapProps = {
@@ -35,10 +35,10 @@ function markerStyle(width: number, height: number, anchorY: number) {
       return { host, icon }
     },
     // Reserve the marker image and a little space around its shadow.
-    bounds({ x, y }: L.Point) {
+    bounds({ x, y }: L.Point, gap: number) {
       return {
-        left: x - width / 2 - 4, right: x + width / 2 + 4,
-        top: y - anchorY - 4, bottom: y - anchorY + height + 4,
+        left: x - width / 2 - gap, right: x + width / 2 + gap,
+        top: y - anchorY - gap, bottom: y - anchorY + height + gap,
       }
     },
   }
@@ -74,7 +74,7 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
   return (
     <Marker position={position} ref={marker} icon={icon}
       draggable={draggable} autoPan autoPanPadding={[48, 48]} autoPanOnFocus={false}
-      opacity={active && !primary && layout !== 'desktop' ? 0.4 : 1}
+      opacity={active && !primary && layout !== 'desktop' ? 0.25 : 1}
       zIndexOffset={primary ? 1000 : 0} bubblingMouseEvents={false}
       eventHandlers={{
         click: toggle,
@@ -108,13 +108,26 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
 }
 
 // Leaflet covers the entire window, including the space under the list.
+const creditInset = 22
 function visibleBounds(map: L.Map, layout: Layout) {
   const panel = map.getContainer().parentElement!.querySelector<HTMLElement>('.pin-panel')!
   const { x: width, y: height } = map.getSize()
   const portrait = layout === 'portrait'
   const left = portrait ? 8 : panel.offsetLeft + panel.offsetWidth + 8
-  const bottom = height - (portrait ? parseFloat(getComputedStyle(panel).minHeight) : 0) - 22
+  const bottom = height - (portrait ? Math.ceil(parseFloat(getComputedStyle(panel).minHeight)) : 0) - creditInset
   return { left, right: width - 8, top: 8, bottom }
+}
+
+function markerBounds(map: L.Map, layout: Layout, pins: Row[], gap = 4) {
+  const marker = markerFor(layout)
+  return pins.map(pin => marker.bounds(map.latLngToContainerPoint(pin), gap))
+}
+
+function controlBounds(el: HTMLElement) {
+  return {
+    left: el.offsetLeft - 4, top: el.offsetTop - 4,
+    right: el.offsetLeft + el.offsetWidth + 4, bottom: el.offsetTop + el.offsetHeight + 4,
+  }
 }
 
 function MapEvents({ board, ready, choose, expanded, layout, pins }: MapProps) {
@@ -191,8 +204,7 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
 
   useLayoutEffect(() => {
     const card = el.current!
-    const marker = markerFor(layout)
-    const controls = map.getContainer().querySelector<HTMLElement>('.zoom-buttons')
+    const controls = map.getContainer().parentElement!.querySelectorAll<HTMLElement>('.zoom-buttons, .credits')
     function position() {
       const anchor = map.latLngToContainerPoint(pin)
       const bounds = visibleBounds(map, layout)
@@ -201,20 +213,19 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
         card.style.visibility = 'hidden'
         return
       }
-      const obstacles = pins.map(p => marker.bounds(map.latLngToContainerPoint(p)))
+      // The 30 × 44 image already includes a transparent margin around the 24 × 36 glyph.
+      const obstacles = markerBounds(map, layout, pins, layout === 'portrait' ? 2 : 4)
         .filter(r => r.right > left && r.left < right && r.bottom > top && r.top < bottom)
-      if (controls) obstacles.push({
-        left: controls.offsetLeft - 4, top: controls.offsetTop - 4,
-        right: controls.offsetLeft + controls.offsetWidth + 4, bottom: controls.offsetTop + controls.offsetHeight + 4,
-      })
-      const fit = () => placeTooltip({
-        bounds, anchor, layout, obstacles, width: Math.ceil(card.getBoundingClientRect().width), height: card.offsetHeight,
+      controls.forEach(el => obstacles.push(controlBounds(el)))
+      const fit = (adjacentOnly = false) => placeTooltip({
+        bounds, anchor, layout, obstacles, adjacentOnly,
+        width: Math.ceil(card.getBoundingClientRect().width), height: card.offsetHeight,
       })
       card.style.maxWidth = Math.max(0, right - left) + 'px'
       card.removeAttribute('data-compact')
-      let spot = fit()
+      // On phones, try a short card beside the pin before searching farther away.
+      let spot = fit(layout !== 'desktop' && selected && !!pin.address)
       if (!spot && selected && pin.address) {
-        // Keep the full address in the selected row if only the short card fits.
         card.setAttribute('data-compact', '')
         spot = fit()
       }
@@ -227,10 +238,10 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
     position()
     const observer = new ResizeObserver(position)
     observer.observe(card)
-    map.on('move zoom resize', position)
+    map.on('move zoom resize moveend', position)
     return () => {
       observer.disconnect()
-      map.off('move zoom resize', position)
+      map.off('move zoom resize moveend', position)
     }
   }, [map, pin, pins, layout, selected])
 
@@ -247,12 +258,45 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
   </motion.div>
 }
 
-function MapControls() {
+function MapControls({ layout, pins, expanded }: Pick<MapProps, 'layout' | 'pins' | 'expanded'>) {
   const map = useMap()
   const [zoom, setZoom] = useState(map.getZoom())
   useMapEvents({ zoomend: () => setZoom(map.getZoom()) })
   const wrapper = useRef<HTMLDivElement>(null)
   useEffect(() => { L.DomEvent.disableClickPropagation(wrapper.current!) }, [])
+  useLayoutEffect(() => {
+    const buttons = wrapper.current!
+    const credits = map.getContainer().parentElement!.querySelector<HTMLElement>('.credits')!
+    // Move the controls after a gesture, without changing the map center or pin coordinates.
+    function position() {
+      const { left, top, bottom } = visibleBounds(map, layout)
+      const obstacles = markerBounds(map, layout, pins)
+      function dock(el: HTMLElement, edge: 'bottom' | 'right', right: number, lower: number) {
+        const width = el.offsetWidth
+        const height = el.offsetHeight
+        const bounds = { left, top, right, bottom: lower }
+        const { x, y } = placeControl({ bounds, width, height, obstacles }, edge)
+        el.style.marginRight = right - width - x + 'px'
+        el.style.marginBottom = lower - height - y + 'px'
+        obstacles.push({ left: x - 4, top: y - 4, right: x + width + 4, bottom: y + height + 4 })
+      }
+      const width = map.getSize().x
+      if (expanded) {
+        credits.style.marginRight = credits.style.marginBottom = ''
+        return
+      }
+      dock(credits, 'bottom', width, bottom + creditInset)
+      dock(buttons, 'right', width - parseFloat(getComputedStyle(buttons).right), bottom - 8)
+    }
+    position()
+    map.on('moveend resize', position)
+    const observer = new ResizeObserver(position)
+    observer.observe(credits)
+    return () => {
+      observer.disconnect()
+      map.off('moveend resize', position)
+    }
+  }, [map, layout, pins, expanded])
   return <div ref={wrapper} className="zoom-buttons absolute flex flex-col overflow-hidden rounded-lg bg-white shadow-md">
     <button aria-label="Zoom in" disabled={zoom >= map.getMaxZoom()} onClick={() => map.zoomIn()}>
       <Icon name="plus" size={19} />
@@ -310,13 +354,13 @@ export function PinMap(props: MapProps) {
           },
         }} />
       <MapEvents {...props} />
+      <MapControls {...{ layout, pins, expanded }} />
       <AnimatePresence>
         {pins.map((pin, i) => <MapPin key={pin.key} {...props} pin={pin} index={i + 1} />)}
       </AnimatePresence>
       <AnimatePresence>
         {active && !expanded && <Card pin={active} pins={pins} layout={layout} selected={active.key === selected} />}
       </AnimatePresence>
-      <MapControls />
     </MapContainer>
     {loading && <div role="status" className="map-loading pointer-events-none absolute z-10 grid place-items-center">
       <div className="rounded-full bg-white p-3 shadow-md"><Spinner /><span className="sr-only">Loading map</span></div>

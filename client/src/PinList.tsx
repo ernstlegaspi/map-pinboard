@@ -112,10 +112,17 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
   }, [pins])
 
   function revealSelection() {
-    const child = list.current?.querySelector<HTMLElement>('[aria-pressed="true"]')
-    child?.closest('li')?.scrollIntoView({ block: 'nearest' })
+    const rows = list.current
+    const row = rows?.querySelector<HTMLElement>('.pin-row[data-selected="true"]')
+    if (!rows || !row) return
+    // An address can wrap while the row is animating in. Use its final layout position.
+    const top = row.offsetTop
+    const bottom = top + row.offsetHeight
+    rows.scrollTo({ top: Math.min(top, Math.max(rows.scrollTop, bottom - rows.clientHeight)) })
   }
-  useEffect(() => { if (selectedKey) revealSelection() }, [selectedKey, expanded])
+
+  const selectedAddress = selectedKey && pins.find(pin => pin.key === selectedKey)?.address
+  useEffect(() => { if (selectedKey) revealSelection() }, [selectedKey, selectedAddress, expanded, layout])
 
   function cancel(element: HTMLElement) {
     const row = element.closest('li')

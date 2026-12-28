@@ -371,6 +371,107 @@ test.describe('phone layouts', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Firefox does not provide mobile viewport emulation.')
   test.use({ viewport: { width: 414, height: 800 }, isMobile: true, hasTouch: true })
 
+  test('portrait demo pins stay tappable near controls and keep their full address in the selected row', async ({ page, account }) => {
+    await login(page, account)
+    const points = [[89, 196], [195, 301], [326, 273], [219, 409], [402, 388], [326, 469]]
+    const markers = page.locator('.map-marker')
+    const map = page.locator('.pin-map')
+    const buttons = page.locator('.zoom-buttons')
+    const credits = page.locator('.credits')
+    const card = page.getByRole('tooltip')
+    const address = '100 Flinders Street, Melbourne, Victoria, Australia'
+    const selected = page.locator('.pin-row[data-selected="true"] .pin-address')
+
+    // Start one keyboard pan above the demo points so the last two taps land on the map.
+    for (const [i, [x, y]] of points.entries()) {
+      await page.touchscreen.tap(x, y - 80)
+      await expect(page.locator('.pin-address').nth(i)).toHaveAttribute('title', address)
+    }
+    await expect.poll(async () => (await buttons.boundingBox())?.y).toBe(378)
+    const initial = await credits.boundingBox()
+    await map.press('ArrowUp')
+    await expect.poll(async () => (await buttons.boundingBox())?.y).toBe(273)
+    await expect.poll(() => page.evaluate(positions => positions.map(([x, y]) =>
+      document.elementFromPoint(x, y - 2)?.closest('.map-marker')?.getAttribute('aria-label')?.split('.')[0]
+    ), points)).toEqual(points.map((_, i) => 'Pin #' + (i + 1)))
+    await expect(credits.getByRole('link')).toBeInViewport({ ratio: 1 })
+
+    await markers.first().tap()
+    await expect(card.locator('p')).toHaveText(address)
+    await expect(selected).toHaveText(address, { useInnerText: true })
+    await expect(markers.nth(3)).toHaveCSS('opacity', '0.25')
+    await markers.nth(3).tap()
+    await expect(markers.nth(3)).toHaveCSS('opacity', '1')
+    await expect(markers.first()).toHaveCSS('opacity', '0.25')
+    await expect(card).toContainText('Pin #4')
+    await expect(card).toHaveCSS('height', '66px')
+    const box = (await card.boundingBox())!
+    expect(box.x + box.width).toBeCloseTo(195, 0)
+    expect(box.y).toBe(357)
+    await expect(selected).toHaveText(address, { useInnerText: true })
+    await expect(selected).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: 'Expand Pin Lists' }).tap()
+    await expect(card).toHaveCount(0)
+    await expect(selected).toHaveText(address, { useInnerText: true })
+    await page.getByRole('button', { name: 'Show Pin #4 on map' }).tap()
+    await expect(card).toHaveCSS('height', '66px')
+    await markers.nth(3).tap()
+    await expect(card).toHaveCount(0)
+    await expect(markers.first()).toHaveCSS('opacity', '1')
+    await map.press('ArrowDown')
+    await expect.poll(() => credits.boundingBox()).toEqual(initial)
+    await expect.poll(async () => (await buttons.boundingBox())?.y).toBe(378)
+    await expect(markers).toHaveCount(6)
+
+    // On a narrower phone, the compact card fits in the gap between #3 and #5.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload()
+    await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+    await markers.nth(4).tap()
+    await expect(card).toContainText('Pin #5')
+    await expect(card).toHaveCSS('height', '66px')
+    const between = (await card.boundingBox())!
+    const above = (await markers.nth(2).boundingBox())!
+    const below = (await markers.nth(4).boundingBox())!
+    expect(between.y).toBeGreaterThanOrEqual(above.y + above.height)
+    expect(between.y + between.height).toBeLessThanOrEqual(below.y)
+    expect(between.x + between.width).toBeGreaterThan(below.x)
+    await expect(selected).toHaveText(address, { useInnerText: true })
+  })
+
+  test('a late address wraps into view on a small portrait screen', async ({ page, account }) => {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await login(page, account)
+    const addresses = page.locator('.pin-address')
+    await page.touchscreen.tap(82, 125)
+    await expect(addresses.first()).toContainText('100 Flinders Street')
+    await page.touchscreen.tap(135, 177)
+    await expect(addresses.nth(1)).toContainText('100 Flinders Street')
+
+    const address = '100 Flinders Street, Melbourne City Centre, City of Melbourne, Greater Melbourne, Victoria, 3000, Australia'
+    const pending = Promise.withResolvers<void>()
+    await page.route('**/api/pins/*/address', async route => {
+      const response = await route.fetch()
+      const { pin } = await response.json()
+      await pending.promise
+      await route.fulfill({ response, json: { pin: { ...pin, address } } })
+    }, { times: 1 })
+    try {
+      await page.touchscreen.tap(201, 261)
+      await expect(addresses.nth(2)).toHaveText('Finding address…')
+      await page.locator('.map-marker').nth(2).tap()
+      await expect(page.getByRole('tooltip')).toContainText('Pin #3')
+    } finally {
+      pending.resolve()
+    }
+    await expect(addresses.nth(2)).toHaveText(address, { useInnerText: true })
+    await expect(addresses.nth(2)).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('tooltip')).toHaveCSS('height', '66px')
+    // The sheet uses 44dvh, so its edge can fall between CSS pixels.
+    await expect.poll(() => page.locator('#pin-rows').evaluate(list =>
+      list.scrollHeight - list.clientHeight - list.scrollTop)).toBeLessThan(1)
+  })
+
   test('a tight landscape map keeps the address in the list when the full tooltip cannot fit', async ({ page, account }) => {
     await page.setViewportSize({ width: 568, height: 320 })
     await login(page, account)
