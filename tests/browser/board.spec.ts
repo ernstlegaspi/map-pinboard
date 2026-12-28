@@ -108,6 +108,31 @@ test('login matches the desktop frame and validates both fields', async ({ page,
   await expect(page.getByText('Account Login')).toBeVisible()
 })
 
+test('the empty board reuses the Roboto Semibold preload', async ({ page, account }) => {
+  const { email, password } = account
+  const response = await page.request.post('/api/auth/login', {
+    headers: { 'X-Pinboard': '1' }, data: { email, password },
+  })
+  expect(response.ok()).toBe(true)
+
+  const requests: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('roboto-latin-600')) requests.push(request.url())
+  })
+  await page.goto('/')
+  const preload = page.locator('link[rel="preload"][as="font"][href*="roboto-latin-600"]')
+  await expect(preload).toHaveAttribute('crossorigin', /^(anonymous)?$/)
+  const heading = page.getByText('No Result Found')
+  await expect(heading).toHaveCSS('font-weight', '600')
+  const stable = await heading.evaluate(async element => {
+    const width = element.getBoundingClientRect().width
+    await document.fonts.ready
+    return document.fonts.check('600 16px Roboto') && element.getBoundingClientRect().width === width
+  })
+  expect(stable).toBe(true)
+  expect(requests).toEqual([await preload.evaluate((link: HTMLLinkElement) => link.href)])
+})
+
 test('login and logout update other tabs sharing the session', async ({ page, account }) => {
   const other = await page.context().newPage()
   await other.goto('/')
