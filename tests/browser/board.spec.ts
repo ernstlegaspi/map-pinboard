@@ -39,6 +39,31 @@ async function login(page: Page, account: { email: string; password: string }) {
   await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
 }
 
+test('a slow startup explains the wait and retries the session without user input', async ({ page }) => {
+  let attempts = 0
+  const ready = Promise.withResolvers<void>()
+  await page.route('**/api/auth/me', async route => {
+    if (++attempts === 1) return route.fulfill({ status: 503 })
+    await ready.promise
+    await route.continue()
+  })
+  try {
+    await page.goto('/')
+    const status = page.getByRole('status')
+    await expect(status).toHaveText('Just a moment...')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(status).toContainText('The server may be waking up')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByLabel('Email', { exact: true })).toBeHidden()
+    expect(attempts).toBe(2)
+  } finally {
+    ready.resolve()
+  }
+  await expect(page.getByText('Account Login')).toBeVisible()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  expect(attempts).toBe(2)
+})
+
 test('login matches the desktop frame and validates both fields', async ({ page, account }) => {
   await page.goto('/')
   const card = page.locator('.login-card')
@@ -135,7 +160,7 @@ test('returning to the board protects pins during a failed session check and sup
   const hold = Promise.withResolvers<void>()
   await page.route('**/api/auth/me', async route => {
     await hold.promise
-    await route.abort()
+    await route.fulfill({ status: 500, json: { message: 'Session check failed.' } })
   }, { times: 1 })
   try {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -145,7 +170,7 @@ test('returning to the board protects pins during a failed session check and sup
   } finally {
     hold.resolve()
   }
-  await expect(page.getByRole('alert')).toContainText('Unable to reach the server')
+  await expect(page.getByRole('alert')).toContainText('Session check failed.')
   await expect(page.locator('.pin-row')).toBeHidden()
   await page.getByRole('button', { name: 'Retry' }).click()
   await expect(tooltip).toContainText('100 Flinders Street')
@@ -153,8 +178,14 @@ test('returning to the board protects pins during a failed session check and sup
   expect(await page.locator('.map-marker').boundingBox()).toEqual(original)
 
   await db.prisma.session.deleteMany({ where: { sess: { path: ['user', 'id'], equals: account.id } } })
+  // A transient disconnect must keep the old board hidden until the retry
+  // discovers the session has expired.
+  let attempts = 0
+  await page.route('**/api/auth/me', route => ++attempts === 1 ? route.abort() : route.continue())
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.locator('.pin-row')).toBeHidden()
   await expect(page.getByText('Account Login')).toBeVisible()
+  expect(attempts).toBe(2)
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([])
 })
 

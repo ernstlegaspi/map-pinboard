@@ -4,7 +4,7 @@ Drop a pin, drag it to refine the location, and return to your saved places afte
 
 On phones, the selected row shows the full address. In portrait, tap or drag the **Pin Lists** handle to expand the sheet. In landscape, the sidebar scrolls to the selected pin and the tooltip shows its number and coordinates. If you drag a pin over the list, the marker stays visible and the map pans on release to show the drop location.
 
-![Placing three pins around Melbourne, moving one and confirming a deletion](docs/pinboard.gif)
+![Dropping three pins in Melbourne, previewing and dragging a pin, then cancelling and confirming deletion](docs/pinboard.gif)
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
@@ -31,7 +31,8 @@ Open [127.0.0.1:5173](http://127.0.0.1:5173) and sign in with `REVIEWER_EMAIL` a
 - **Client** — React, TypeScript, Tailwind CSS, Zustand, React Leaflet and Framer Motion. The map and list share one collection. The board supports keyboard navigation, reduced motion and a portrait sheet that collapses when a pin is selected.
 - **Server** — Express validates requests with Zod. Argon2id protects passwords. PostgreSQL holds sessions and each account’s pins. The browser receives an HTTP-only session cookie. Every pin operation checks ownership.
 - **Persistence** — PostgreSQL is authoritative. A per-account `localStorage` cache shows the last confirmed pins while the list loads. If loading fails, the snapshot stays read-only until retry.
-- **Returning to a tab** — The board stays hidden while Express verifies the session. Retry a failed check to resume the same map view. Logout and confirmed expiry clear cached pins and pending address lookups. Switching accounts keeps only the current account’s data in browser storage.
+- **Startup** — If the API is waking up, the app explains the wait after two seconds. It retries the session check for up to 75 seconds, then offers **Retry**. Sign-in and pin changes are never replayed automatically.
+- **Returning to a tab** — The board stays hidden while Express rechecks the session. A successful check restores the same map view. Logout and confirmed expiry clear cached pins and pending address lookups. Switching accounts keeps only the current account’s data in browser storage.
 - **Addresses** — Coordinates save first. On refresh, the tab reads unfinished lookups from `sessionStorage`. It resumes a lookup only if the pin is unchanged and still needs an address. Failed lookups offer a manual retry. A delayed result cannot overwrite a newer position. Deletion requires confirmation and rolls back on failure.
 
 ## Checks

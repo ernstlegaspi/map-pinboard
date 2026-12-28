@@ -13,16 +13,20 @@ import { useSession } from './useSession'
 
 const Board = lazy(() => import('./Board'))
 
-function Loading() {
+function Loading({ slow = false }: { slow?: boolean }) {
   return <main className="grid min-h-dvh place-items-center bg-white">
-    <p role="status" className="flex flex-col items-center gap-3 text-sm font-medium text-muted">
-      <Spinner />Just a moment...
-    </p>
+    <div role="status" aria-atomic="true" className="flex max-w-sm flex-col items-center gap-3 px-6 text-center text-sm font-medium text-muted">
+      <Spinner />
+      {slow ? <div>
+        <p className="text-base text-neutral-800">Connecting to Map Pinboard…</p>
+        <p className="mt-1 font-normal text-balance">The server may be waking up. We’ll keep trying automatically for about a minute.</p>
+      </div> : 'Just a moment...'}
+    </div>
   </main>
 }
 
 function App() {
-  const { account, checking, error, retry, changeSession } = useSession()
+  const { account, checking, slow, error, retry, changeSession } = useSession()
   if (account === null) return <Login onSuccess={changeSession} />
   return <>
     {account && <div className="session-board" inert={checking || !!error}>
@@ -30,9 +34,9 @@ function App() {
         <Board key={account.id} account={account} onSignedOut={changeSession} />
       </Suspense>
     </div>}
-    {checking && <Loading />}
+    {checking && <Loading slow={slow} />}
     {error && <main className="grid min-h-dvh place-items-center p-6">
-      <div role="alert" className="text-center">
+      <div role="alert" className="max-w-sm text-center text-balance">
         <p>{error}</p>
         <button className="mt-3 font-medium text-primary" onClick={retry}>Retry</button>
       </div>

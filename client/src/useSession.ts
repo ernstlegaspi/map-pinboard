@@ -5,47 +5,58 @@ import { clearStalePins } from './cache'
 
 const events = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pinboard.session') : null
 
-type Session = { account?: Account | null; checking?: boolean; error?: string }
+type Session = { account?: Account | null; checking?: boolean; slow?: boolean; error?: string }
 
 export function useSession() {
   const [session, setSession] = useState<Session>({ checking: true })
-  const pending = useRef<ReturnType<typeof api.me> | null>(null)
+  const pending = useRef<AbortController | null>(null)
+
+  const cancel = useCallback(() => {
+    pending.current?.abort()
+    pending.current = null
+  }, [])
 
   const accept = useCallback((account: Account | null, announce = false) => {
-    pending.current = null
+    cancel()
     const removed = clearStalePins(account?.id)
     setSession({ account })
     // Also wake idle tabs when a fresh page discovers an expired session.
     if (announce || removed) events?.postMessage('changed')
-  }, [])
+  }, [cancel])
 
   const check = useCallback(async (changed = false) => {
     // Focus and visibility often fire together. A session change always supersedes
     // an earlier request, whose answer may describe a previous sign-in.
     if (pending.current && !changed) return
-    const request = api.me()
-    pending.current = request
+    cancel()
+    const controller = new AbortController()
+    pending.current = controller
     setSession(current => ({ account: changed ? undefined : current.account, checking: true }))
+    const slow = setTimeout(() => {
+      if (!controller.signal.aborted) setSession(current => ({ ...current, slow: true }))
+    }, 2_000)
     try {
-      const { user } = await request
-      if (pending.current === request) accept(user)
+      const { user } = await api.me(controller.signal)
+      if (!controller.signal.aborted) accept(user)
     } catch (cause) {
-      if (pending.current !== request) return
+      if (controller.signal.aborted) return
       if (cause instanceof ApiError && cause.status === 401) return accept(null)
       pending.current = null
       setSession(current => ({ account: current.account, error: messageOf(cause) }))
+    } finally {
+      clearTimeout(slow)
     }
-  }, [accept])
+  }, [accept, cancel])
 
   useEffect(() => {
     const refresh = () => { void check(true) }
     events?.addEventListener('message', refresh)
     void check()
     return () => {
-      pending.current = null
+      cancel()
       events?.removeEventListener('message', refresh)
     }
-  }, [check])
+  }, [check, cancel])
 
   useEffect(() => {
     // A suspended first load may still be awaiting /me. Leave the login form
@@ -58,7 +69,7 @@ export function useSession() {
       if (!document.hidden) return void check()
       // Conceal the board before the next foreground paint. A request started
       // before the tab went idle cannot verify the session on return.
-      pending.current = null
+      cancel()
       setSession(current => current.account ? { account: current.account, checking: true } : current)
     }
     function restore(event: PageTransitionEvent) {
@@ -72,7 +83,7 @@ export function useSession() {
       document.removeEventListener('visibilitychange', visibilityChanged)
       window.removeEventListener('pageshow', restore)
     }
-  }, [session.account, check])
+  }, [session.account, check, cancel])
 
   const changeSession = useCallback((user: Account | null = null) => accept(user, true), [accept])
   return { ...session, changeSession, retry: () => check() }
