@@ -439,7 +439,7 @@ test.describe('phone layouts', () => {
     await expect(selected).toHaveText(address, { useInnerText: true })
   })
 
-  test('a late address wraps into view on a small portrait screen', async ({ page, account }) => {
+  test('a late address wraps into view on a small phone and stays visible after rotation', async ({ page, account }) => {
     await page.setViewportSize({ width: 320, height: 568 })
     await login(page, account)
     const addresses = page.locator('.pin-address')
@@ -470,9 +470,14 @@ test.describe('phone layouts', () => {
     // The sheet uses 44dvh, so its edge can fall between CSS pixels.
     await expect.poll(() => page.locator('#pin-rows').evaluate(list =>
       list.scrollHeight - list.clientHeight - list.scrollTop)).toBeLessThan(1)
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(page.locator('.board')).toHaveAttribute('data-layout', 'landscape')
+    await expect(addresses.nth(2)).toHaveText(address, { useInnerText: true })
+    await expect(addresses.nth(2)).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.pin-row').nth(2)).toHaveCSS('height', '103px')
   })
 
-  test('a tight landscape map keeps the address in the list when the full tooltip cannot fit', async ({ page, account }) => {
+  test('landscape keeps the full address in the selected row even when the map widens', async ({ page, account }) => {
     await page.setViewportSize({ width: 568, height: 320 })
     await login(page, account)
     await page.touchscreen.tap(430, 178)
@@ -480,14 +485,84 @@ test.describe('phone layouts', () => {
     await page.getByRole('button', { name: 'Show Pin #1 on map' }).tap()
     const card = page.getByRole('tooltip')
     const address = page.locator('.pin-address')
-    await expect(card).toBeInViewport({ ratio: 1 })
-    await expect(card).toHaveCSS('height', '66px')
-    await expect(address).toHaveText('100 Flinders Street, Melbourne, Victoria, Australia', { useInnerText: true })
-    await expect(address).toHaveCSS('white-space', 'normal')
+    for (const [width, height] of [[568, 320], [896, 414]]) {
+      await page.setViewportSize({ width, height })
+      await expect(card).toBeInViewport({ ratio: 1 })
+      await expect(card).toHaveCSS('width', '186px')
+      await expect(card).toHaveCSS('height', '66px')
+      await expect(card).not.toContainText('Flinders')
+      await expect(address).toHaveText('100 Flinders Street, Melbourne, Victoria, Australia', { useInnerText: true })
+      await expect(address).toHaveCSS('white-space', 'normal')
+      await expect(address).toBeInViewport({ ratio: 1 })
+      await expect(page.locator('.pin-row')).toHaveCSS('height', '86px')
+    }
+  })
+
+  test('tapping a tooltip or dismissing a selection never saves an extra pin', async ({ page, account }) => {
+    await page.setViewportSize({ width: 844, height: 390 })
+    await login(page, account)
+    const rows = page.locator('.pin-row')
+    const markers = page.locator('.map-marker')
+    const card = page.getByRole('tooltip')
+    await page.touchscreen.tap(574, 160)
+    await expect(rows.first()).toContainText('100 Flinders Street')
+    await rows.first().locator('.row-target').tap()
+    await expect(card).toContainText('Pin #1')
+    await card.tap()
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toHaveAttribute('data-selected', 'true')
+    await page.touchscreen.tap(595, 280)
+    await expect(card).toHaveCount(0)
+    await expect(rows.first()).toHaveAttribute('data-selected', 'false')
+    await expect(markers).toHaveCount(1)
+    await page.reload()
+    await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+    await expect(markers).toHaveCount(1)
+
+    // Once the selection is clear, a single tap can still add a pin.
+    await markers.first().tap()
+    await expect(card).toContainText('Pin #1')
+    await page.touchscreen.tap(595, 280)
+    await expect(card).toHaveCount(0)
+    await page.touchscreen.tap(595, 280)
+    await expect(rows.nth(1)).toContainText('100 Flinders Street')
+    await expect(markers).toHaveCount(2)
+  })
+
+  test('the landscape sidebar follows marker taps from last to first without shifting rows', async ({ page, account }) => {
     await page.setViewportSize({ width: 896, height: 414 })
-    await expect(card.locator('p')).toBeVisible()
-    await expect(address).toHaveCSS('white-space', 'nowrap')
-    await expect(address).toHaveText('100 Flinders Street, Melbourne', { useInnerText: true })
+    await login(page, account)
+    const rows = page.locator('.pin-row')
+    const markers = page.locator('.map-marker')
+    const card = page.getByRole('tooltip')
+    const points = [[574, 160], [637, 222], [714, 206], [651, 286], [759, 274], [714, 322]]
+    for (const [i, [x, y]] of points.entries()) {
+      await page.touchscreen.tap(x, y)
+      await expect(rows.nth(i)).toContainText('100 Flinders Street')
+    }
+    await page.reload()
+    await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+    for (const i of [5, 0, 2, 3]) {
+      await markers.nth(i).tap()
+      const row = rows.nth(i)
+      await expect(row).toHaveAttribute('data-selected', 'true')
+      await expect(row).toBeInViewport({ ratio: 1 })
+      await expect(row.locator('.pin-address')).toHaveText('100 Flinders Street, Melbourne, Victoria, Australia',
+        { useInnerText: true })
+      await expect(card).toContainText('Pin #' + (i + 1))
+      await expect(card.locator('span')).toHaveText(await row.locator('.row-target span').last().innerText())
+      await expect(card).toHaveCSS('width', '186px')
+      await expect(card).toHaveCSS('height', '66px')
+      await expect(card).toBeInViewport({ ratio: 1 })
+      expect(await rows.evaluateAll(items => items.map(item => item.getBoundingClientRect().height))).toEqual(Array(6).fill(86))
+    }
+    // A narrower viewport can move a selected pin beyond the right edge of the map.
+    await markers.nth(4).tap()
+    await expect(card).toContainText('Pin #5')
+    await page.setViewportSize({ width: 568, height: 320 })
+    await expect(markers.nth(4)).toBeInViewport({ ratio: 1 })
+    await expect(card).toBeInViewport({ ratio: 1 })
+    await expect(rows.nth(4)).toBeInViewport({ ratio: 1 })
   })
 
   test('short landscape login fits, and the first pin stays above the growing sheet', async ({ page, account }) => {

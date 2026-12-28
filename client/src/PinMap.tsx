@@ -130,7 +130,7 @@ function controlBounds(el: HTMLElement) {
   }
 }
 
-function MapEvents({ board, ready, choose, expanded, layout, pins }: MapProps) {
+function MapEvents({ board, ready, choose, selected, expanded, layout, pins }: MapProps) {
   const lastCount = useRef<number | null>(null)
   function drop(point: L.LatLng) {
     if (!ready || expanded) return
@@ -139,7 +139,8 @@ function MapEvents({ board, ready, choose, expanded, layout, pins }: MapProps) {
     void board.save({ lat, lng })
   }
   const map = useMapEvents({
-    click: (event: LeafletMouseEvent) => drop(event.latlng),
+    // Tapping away from a selection dismisses it. A hover alone never blocks a drop.
+    click: (event: LeafletMouseEvent) => selected ? choose(null) : drop(event.latlng),
     keydown: event => {
       if (event.originalEvent.key === 'Enter' && event.originalEvent.target === map.getContainer()) {
         event.originalEvent.preventDefault()
@@ -190,16 +191,31 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
   const reduced = useReducedMotion()
   const el = useRef<HTMLDivElement>(null)
   const { lat, lng } = pin
+  const address = selected && layout !== 'landscape' ? pin.address : null
 
-  // Only a deliberate selection may pan the map. A hover never moves the pins.
+  useLayoutEffect(() => {
+    L.DomEvent.disableClickPropagation(el.current!)
+  }, [pin.key])
+
+  // Keep a selection in view after rotation without fighting a manual pan or hover.
   useLayoutEffect(() => {
     if (!selected) return
-    const { left, right, top, bottom } = visibleBounds(map, layout)
-    const target = map.latLngToContainerPoint([lat, lng])
-    if (target.x < left + 18 || target.x > right - 18 || target.y < top + 42 || target.y > bottom - 8) {
-      map.panBy([target.x - (left + right) / 2, target.y - (top + bottom) / 2],
-        { animate: !reduced, duration: 0.28 })
+    function reveal(animate: boolean) {
+      const { left, right, top, bottom } = visibleBounds(map, layout)
+      const target = map.latLngToContainerPoint([lat, lng])
+      if (target.x < left + 18 || target.x > right - 18 || target.y < top + 42 || target.y > bottom - 8) {
+        map.panBy([target.x - (left + right) / 2, target.y - (top + bottom) / 2],
+          { animate, duration: 0.28 })
+      }
     }
+    function resize() {
+      map.stop()
+      reveal(false)
+    }
+    map.invalidateSize()
+    reveal(!reduced)
+    map.on('resize', resize)
+    return () => { map.off('resize', resize) }
   }, [map, lat, lng, layout, selected, reduced])
 
   useLayoutEffect(() => {
@@ -224,8 +240,8 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
       card.style.maxWidth = Math.max(0, right - left) + 'px'
       card.removeAttribute('data-compact')
       // On phones, try a short card beside the pin before searching farther away.
-      let spot = fit(layout !== 'desktop' && selected && !!pin.address)
-      if (!spot && selected && pin.address) {
+      let spot = fit(layout === 'portrait' && !!address)
+      if (!spot && address) {
         card.setAttribute('data-compact', '')
         spot = fit()
       }
@@ -243,17 +259,17 @@ function Card({ pin, pins, selected, layout }: { pin: Row; pins: Row[]; selected
       observer.disconnect()
       map.off('move zoom resize moveend', position)
     }
-  }, [map, pin, pins, layout, selected])
+  }, [map, pin, pins, layout, address])
 
-  return <motion.div key={pin.key} ref={el} className="map-card pointer-events-none absolute rounded-lg bg-white px-3 pt-2 pb-3"
+  return <motion.div key={pin.key} ref={el} className="map-card absolute cursor-default rounded-lg bg-white px-3 pt-2 pb-3"
     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
     transition={{ duration: reduced ? 0 : 0.05, ease: 'easeOut' }} role="tooltip">
     <strong className="block text-lg leading-[25px] font-medium">Pin #{pins.indexOf(pin) + 1}</strong>
     <span className="mt-1 flex items-center gap-1 text-xs leading-[17px] text-muted">
-      <Icon name="location" size={12} />{formatPoint(pin)}
+      <Icon name="location" size={12} className="shrink-0" />{formatPoint(pin)}
     </span>
-    {selected && pin.address && <p className="mt-1 max-w-[214px] text-xs leading-4 wrap-anywhere text-neutral-600">
-      {formatAddress(pin.address)}
+    {address && <p className="mt-1 max-w-[214px] text-xs leading-4 wrap-anywhere text-neutral-600">
+      {formatAddress(address)}
     </p>}
   </motion.div>
 }

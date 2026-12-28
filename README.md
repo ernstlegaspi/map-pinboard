@@ -1,6 +1,8 @@
 # Map Pinboard
 
-Drop a pin, drag it to refine the location, and return to your saved places after signing in. The list shows coordinates and a short address. Hover a row to preview its marker, or select it to see the full address. On phones, tap or drag the **Pin Lists** handle to expand the sheet.
+Drop a pin, drag it to refine the location, and return to your saved places after signing in. Hover a row to preview its marker, or select a row or marker to see the full address. Tap an empty spot on the map to clear a selection. With no pin selected, a single tap adds a pin.
+
+On phones, the selected row shows the full address. In portrait, tap or drag the **Pin Lists** handle to expand the sheet. In landscape, the sidebar scrolls to the selected pin and the tooltip shows its number and coordinates.
 
 ![Placing three pins around Melbourne, moving one and confirming a deletion](docs/pinboard.gif)
 

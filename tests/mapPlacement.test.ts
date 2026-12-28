@@ -32,6 +32,17 @@ it('reports when pins fill the entire map or the card exceeds the visible area',
   expect(placeTooltip({ ...card, width: 401, obstacles: [] })).toBeNull()
 })
 
+it('keeps the first landscape tooltip to the right and shifts it just enough to clear Pin #3', () => {
+  const landscape = {
+    layout: 'landscape' as const, width: 186, height: 66,
+    anchor: { x: 574, y: 160 },
+    bounds: { left: 392, top: 54, right: 888, bottom: 392 },
+  }
+  expect(placeTooltip({ ...landscape, obstacles: [] })).toEqual({ x: 590, y: 122 })
+  const third = { left: 700, top: 176, right: 728, bottom: 213 }
+  expect(placeTooltip({ ...landscape, obstacles: [third] })).toEqual({ x: 590, y: 110 })
+})
+
 const portrait = {
   layout: 'portrait' as const,
   bounds: { left: 8, top: 54, right: 406, bottom: 458 },

@@ -43,8 +43,8 @@
 }
 .pin-row[data-active="true"] { background: #f8f9fb; }
 .pin-row[data-selected="true"] { background: #f0f5ff; }
-/* A two-line portrait address still fits the 86px row. Longer addresses can grow. */
-.board[data-layout="portrait"] .pin-row[data-selected="true"] { padding-block: 5px; }
+/* A two-line address still fits the 86px phone row. Longer addresses can grow. */
+.board:not([data-layout="desktop"]) .pin-row[data-selected="true"] { padding-block: 5px; }
 .pin-badge {
   width: 38px;
   height: 38px;
@@ -131,8 +131,11 @@
   color: #202020;
   box-shadow: 0 4px 6px rgb(0 0 0 / 10%), 0 2px 4px rgb(0 0 0 / 6%);
 }
+.board[data-layout="landscape"] .map-card { width: 186px; }
+.board[data-layout="landscape"] .map-card > span { white-space: nowrap; }
 .map-card[data-compact] > p { display: none; }
-.board:is([data-layout="portrait"], :has(.map-card[data-compact])) .pin-row[data-selected="true"] .pin-address {
+.board:not([data-layout="desktop"]) .pin-row[data-selected="true"] .pin-address,
+.board:has(.map-card[data-compact]) .pin-row[data-selected="true"] .pin-address {
   white-space: normal;
   overflow-wrap: anywhere;
   & > span { display: inline; }

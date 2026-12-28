@@ -26,7 +26,7 @@ export function placeTooltip({ bounds, anchor, width, height, obstacles, layout,
   const { offset, rise, above } = {
     desktop: { offset: 29, rise: 32, above: 51 },
     portrait: { offset: 24, rise: 19, above: 51 },
-    landscape: { offset: 16, rise: 13, above: 38 },
+    landscape: { offset: 16, rise: 5, above: 38 },
   }[layout]
   const centerX = Math.max(left, Math.min(anchor.x - width / 2, maxX))
   const sideY = Math.max(top, Math.min(anchor.y - rise - height / 2, maxY))
@@ -36,10 +36,22 @@ export function placeTooltip({ bounds, anchor, width, height, obstacles, layout,
     { x: centerX, y: anchor.y - above - height },
     { x: centerX, y: anchor.y + 12 },
   ]
-  const clear = preferred.find(({ x, y }) =>
-    x >= left && x <= maxX && y >= top && y <= maxY &&
-    obstacles.every(r => x >= r.right || x + width <= r.left || y >= r.bottom || y + height <= r.top))
-  if (clear || adjacentOnly) return clear ?? null
+  for (const { x, y } of preferred) {
+    if (x < left || x > maxX || y < top || y > maxY) continue
+    if (obstacles.every(r => x >= r.right || x + width <= r.left || y >= r.bottom || y + height <= r.top)) {
+      return { x, y }
+    }
+    // In landscape a small vertical adjustment can keep the card beside its marker.
+    if (layout === 'landscape' && y === sideY) {
+      const strip = {
+        left: x, right: x + width,
+        top: Math.max(top, y - offset), bottom: Math.min(bottom, y + height + offset),
+      }
+      const nearby = nearestSpace({ bounds: strip, width, height, obstacles }, { x, y })
+      if (nearby) return nearby
+    }
+  }
+  if (adjacentOnly) return null
   return nearestSpace({ bounds, width, height, obstacles }, { x: centerX, y: sideY })
 }
 

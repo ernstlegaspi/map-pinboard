@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Icon, Spinner } from './Icons'
 import type { Layout } from './Board'
@@ -111,18 +111,23 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
     previousSize.current = pins.length
   }, [pins])
 
-  function revealSelection() {
+  useLayoutEffect(() => {
+    if (!selectedKey) return
     const rows = list.current
     const row = rows?.querySelector<HTMLElement>('.pin-row[data-selected="true"]')
     if (!rows || !row) return
-    // An address can wrap while the row is animating in. Use its final layout position.
-    const top = row.offsetTop
-    const bottom = top + row.offsetHeight
-    rows.scrollTo({ top: Math.min(top, Math.max(rows.scrollTop, bottom - rows.clientHeight)) })
-  }
-
-  const selectedAddress = selectedKey && pins.find(pin => pin.key === selectedKey)?.address
-  useEffect(() => { if (selectedKey) revealSelection() }, [selectedKey, selectedAddress, expanded, layout])
+    // Measure after wrapping, including late addresses and changes in sheet height.
+    const observer = new ResizeObserver(() => {
+      const top = row.offsetTop
+      const bottom = top + row.offsetHeight
+      const next = Math.min(top, Math.max(rows.scrollTop, bottom - rows.clientHeight))
+      // WebKit can interrupt a smooth scroll when switching between distant markers.
+      if (next !== rows.scrollTop) rows.scrollTo({ top: next, behavior: layout === 'landscape' ? 'instant' : 'auto' })
+    })
+    observer.observe(row)
+    observer.observe(rows)
+    return () => observer.disconnect()
+  }, [selectedKey, layout])
 
   function cancel(element: HTMLElement) {
     const row = element.closest('li')
@@ -141,10 +146,7 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
   }
 
   return (
-    <aside className="pin-panel absolute z-20 flex flex-col overflow-hidden bg-white" aria-label="Pin list"
-      onTransitionEnd={event => {
-        if (event.propertyName === 'height' && !expanded) revealSelection()
-      }}>
+    <aside className="pin-panel absolute z-20 flex flex-col overflow-hidden bg-white" aria-label="Pin list">
       {portrait ? <SheetHandle {...{ expanded, setExpanded }} /> : <h2>Pin Lists</h2>}
       <ul id="pin-rows" className="pin-rows relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain motion-safe:scroll-smooth"
         ref={list} aria-busy={phase === 'loading'} onMouseLeave={() => preview(null)}>
