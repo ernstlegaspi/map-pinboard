@@ -59,7 +59,7 @@ export function Login({ onSuccess }: { onSuccess: (account: Account) => void }) 
                 onChange={() => { if (errors[name]) setErrors(prev => ({ ...prev, [name]: undefined })) }}
                 className="h-[38px] w-full rounded-md border border-[#d8d8da] bg-white px-3 text-sm leading-5
                   transition placeholder:text-[#89898a] hover:border-[#a6a6a9] focus:border-primary
-                  focus:ring-[3px] focus:ring-blue-100 focus:outline-none aria-invalid:border-danger
+                  focus:ring-[3px] focus:ring-blue-100 focus:outline-none aria-invalid:border-[#f73b3b]
                   aria-invalid:focus:ring-red-100" />
               {errors[name] && <div id={name + '-error'} role="alert" className="mt-1 text-sm leading-5 text-danger">
                 {errors[name]}
