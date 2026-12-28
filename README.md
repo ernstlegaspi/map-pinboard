@@ -1,0 +1,51 @@
+# Map Pinboard
+
+Drop a pin, drag it to refine the location, and return to your saved places after signing in. The list shows coordinates and a short address. Hover a row to preview its marker, or select it to see the full address. On phones, tap or drag the **Pin Lists** handle to expand the sheet.
+
+![Placing three pins around Melbourne, moving one and confirming a deletion](docs/pinboard.gif)
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+## Run locally
+
+Use Node.js 22.18+ on the 22.x line or Node.js 24.11+ on the 24.x line, npm, and PostgreSQL. The local setup was tested with PostgreSQL 17 and requires `initdb` and `pg_ctl` on your PATH.
+
+```sh
+npm ci
+npm run local:db
+npm run db:setup
+npm run dev
+```
+
+Open [127.0.0.1:5173](http://127.0.0.1:5173) and sign in with `REVIEWER_EMAIL` and `REVIEWER_PASSWORD` from the generated `.env` file. The account starts with an empty board.
+
+- `local:db` creates an isolated cluster in `.local/postgres` on `127.0.0.1:55458` and generates random credentials on first use. If the port is taken, set `PINBOARD_DB_PORT` before the first run. Restart with `npm run local:db` and stop with `npm run local:stop`.
+- To use an existing database, skip `local:db`. Copy `.env.example` to `.env`, enter a dedicated PostgreSQL URL, a random session secret of at least 32 characters and a reviewer password of 12–128 characters. Run `npm run db:setup` and `npm run dev`.
+- `db:setup` generates Prisma Client, applies migrations and seeds the reviewer. Repeating the seed updates the password and preserves pins.
+- For the compiled app, stop the dev servers, run `npm run build` and then `npm start`. Express serves both the UI and API at [127.0.0.1:4310](http://127.0.0.1:4310).
+
+## Implementation
+
+- **Client** — React, TypeScript, Tailwind CSS, Zustand, React Leaflet and Framer Motion. The map and list share one collection. The board supports keyboard navigation, reduced motion and a portrait sheet that collapses when a pin is selected.
+- **Server** — Express validates requests with Zod. Argon2id protects passwords. PostgreSQL holds sessions and each account’s pins. The browser receives an HTTP-only session cookie. Every pin operation checks ownership.
+- **Persistence** — PostgreSQL is authoritative. A per-account `localStorage` cache shows the last confirmed pins while the list loads. If loading fails, the snapshot stays read-only until retry. Logout clears the cache.
+- **Addresses** — Coordinates save first. A failed lookup leaves the pin available for retry. A delayed result cannot overwrite a newer position. Deletion requires confirmation and rolls back on failure.
+
+## Checks
+
+Use a local or test database after `db:setup`. Tests create and remove their own accounts. Public map and geocoding services are stubbed in browser tests.
+
+```sh
+npm run check
+npm run build
+npx playwright install chromium --only-shell
+npm run test:e2e
+```
+
+`check` runs TypeScript, ESLint and Vitest, including Supertest against PostgreSQL. For additional browser coverage, install Firefox and WebKit with `npx playwright install firefox webkit` and run `npm run test:e2e -- --browser=all`. Continuous touch drags use Chromium’s input protocol.
+
+## Map services and hosting
+
+**[Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)** applies to the default public reverse geocoder. Use it for modest, user-triggered lookups only. The limit is one request per second across all users. Avoid sensitive locations, autocomplete, bulk queries and prefetching. Express identifies the app, queues requests at least 1.1 seconds apart, deduplicates lookups and caches results for 24 hours. Run a single API instance with this provider. Configure `GEOCODER_AGENT` with a contact URL and change `NOMINATIM_URL` for a different compatible provider. The browser loads [OpenStreetMap tiles](https://operations.osmfoundation.org/policies/tiles/) with attribution.
+
+For HTTPS hosting, set `NODE_ENV=production`, `APP_ORIGIN` to the public website origin and `TRUST_PROXY_HOPS` to the actual trusted proxy count. Run migrations and seed the account once. Express can serve the entire build. For a separate Netlify frontend, `netlify.toml` builds the client and proxies `/api/*` to the Express service specified by `API_ORIGIN`. Keep database and login secrets on the server.

@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Roboto", Arial, sans-serif;
+  --font-inter: "Inter", Arial, sans-serif;
+  --color-primary: #2c71f6;
+  --color-danger: #da292d;
+  --color-muted: #737478;
+}
+
+@layer base {
+  :root {
+    color: #202020;
+    background: #fff;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { margin: 0; }
+  button:not(:disabled) { cursor: pointer; }
+  button, input { -webkit-tap-highlight-color: transparent; }
+  button:focus-visible, a:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}
+
+.login-screen {
+  background-image: url('./assets/login.jpg');
+  background-color: #092764;
+}
+.login-card {
+  box-shadow: 0 4px 12px #0000000a;
+}
+
+@media (max-width: 374px) {
+  .login-screen { padding: 16px; }
+  .login-card { padding-inline: 24px; }
+}
+@media (pointer: coarse) {
+  .login-card input { font-size: 16px; }
+}
+@media (max-height: 541px) {
+  .login-screen { padding-block: 12px; }
+  .login-card {
+    padding-block: clamp(12px, 10dvh - 18px, 36px);
+    gap: clamp(12px, 25dvh - 84px, 40px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

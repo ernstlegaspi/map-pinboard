@@ -1,0 +1,272 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import L, { type LeafletMouseEvent } from 'leaflet'
+import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import 'leaflet/dist/leaflet.css'
+import type { Layout } from './Board'
+import type { BoardActions, Row } from './boardStore'
+import { formatAddress, formatPoint } from './coordinates'
+import { Icon, Spinner } from './Icons'
+
+type MapProps = {
+  layout: Layout
+  pins: Row[]
+  active?: Row
+  selected: string | null
+  ready: boolean
+  expanded: boolean
+  board: BoardActions
+  choose: (item: Row | null) => void
+  preview: (key: string | null) => void
+}
+
+const pinIcon = L.divIcon({
+  className: 'map-marker',
+  html: '<img alt="" src="/MapPin.svg" width="30" height="44" draggable="false"/>',
+  iconSize: [30, 44], iconAnchor: [15, 39],
+})
+const smallIcon = L.divIcon({
+  ...pinIcon.options,
+  iconSize: [20, 29], iconAnchor: [10, 26],
+})
+const initial: Record<Layout, { center: [number, number]; zoom: number }> = {
+  desktop: { center: [-37.877, 144.965], zoom: 11 },
+  portrait: { center: [-37.902, 145.025], zoom: 11 },
+  landscape: { center: [-37.861, 144.75], zoom: 10 },
+}
+
+function MapPin({ pin, index, active, layout, ready, board, choose, selected, preview }: {
+  pin: Row; index: number
+} & Pick<MapProps, 'active' | 'layout' | 'ready' | 'board' | 'choose' | 'selected' | 'preview'>) {
+  const marker = useRef<L.Marker>(null)
+  const position = useMemo(() => L.latLng(pin.lat, pin.lng), [pin.lat, pin.lng])
+  const primary = active?.key === pin.key
+  const draggable = ready && pin.status !== 'saving'
+  const toggle = () => choose(pin.key === selected ? null : pin)
+  useEffect(() => {
+    marker.current?.getElement()?.setAttribute('aria-label', 'Pin #' + index + '. ' + formatPoint(pin))
+  }, [index, pin, layout])
+
+  return (
+    <Marker position={position} ref={marker} icon={layout === 'landscape' ? smallIcon : pinIcon}
+      draggable={draggable} autoPan autoPanPadding={[48, 48]} autoPanOnFocus={false}
+      opacity={active && !primary && layout !== 'desktop' ? 0.4 : 1}
+      zIndexOffset={primary ? 1000 : 0} bubblingMouseEvents={false}
+      eventHandlers={{
+        click: toggle,
+        mousemove: event => {
+          if (!event.originalEvent.buttons && layout === 'desktop' && matchMedia('(hover: hover)').matches) {
+            preview(pin.key)
+          }
+        },
+        mouseout: () => preview(null),
+        keydown: event => {
+          if (event.originalEvent.key === 'Enter' || event.originalEvent.key === ' ') {
+            event.originalEvent.preventDefault()
+            toggle()
+          }
+        },
+        dragstart: () => choose(null),
+        dragend: event => {
+          const { lat, lng } = (event.target as L.Marker).getLatLng().wrap()
+          const latest = board.store.getState().pins.find(item => item.key === pin.key)
+          if (latest) void board.save({ lat, lng }, latest)
+        },
+      }}
+    />
+  )
+}
+
+// Leaflet covers the entire window, including the space under the list.
+function visibleBounds(map: L.Map, layout: Layout) {
+  const panel = map.getContainer().parentElement!.querySelector<HTMLElement>('.pin-panel')!
+  const { x: width, y: height } = map.getSize()
+  const portrait = layout === 'portrait'
+  const left = portrait ? 8 : panel.offsetLeft + panel.offsetWidth + 8
+  const bottom = height - (portrait ? parseFloat(getComputedStyle(panel).minHeight) : 0) - 22
+  return { left, right: width - 8, top: 8, bottom }
+}
+
+function MapEvents({ board, ready, choose, expanded, layout, pins }: MapProps) {
+  const lastCount = useRef<number | null>(null)
+  function drop(point: L.LatLng) {
+    if (!ready || expanded) return
+    choose(null)
+    const { lat, lng } = point.wrap()
+    void board.save({ lat, lng })
+  }
+  const map = useMapEvents({
+    click: (event: LeafletMouseEvent) => drop(event.latlng),
+    keydown: event => {
+      if (event.originalEvent.key === 'Enter' && event.originalEvent.target === map.getContainer()) {
+        event.originalEvent.preventDefault()
+        const { left, right, top, bottom } = visibleBounds(map, layout)
+        drop(map.containerPointToLatLng([(left + right) / 2, (top + bottom) / 2]))
+      }
+    },
+  })
+  useEffect(() => {
+    const el = map.getContainer()
+    el.setAttribute('aria-label', 'Map. Click to drop a pin, or use arrow keys to pan and Enter to place a pin.')
+    el.setAttribute('role', 'region')
+    const observer = new ResizeObserver(() => map.invalidateSize())
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [map])
+  useLayoutEffect(() => {
+    if (!ready) return
+    const previous = lastCount.current
+    lastCount.current = pins.length
+    if (!pins.length || (previous !== null && previous >= pins.length)) return
+
+    const { left, right, top, bottom } = visibleBounds(map, layout)
+    if (previous === null) {
+      // Preserve the reference framing unless a saved location would be out of view.
+      const positions = pins.map(pin => L.latLng(pin.lat, pin.lng))
+      const area = L.bounds([left + 16, top + 40], [right - 16, bottom - 4])
+      if (positions.some(point => !area.contains(map.latLngToContainerPoint(point)))) {
+        const size = map.getSize()
+        map.fitBounds(L.latLngBounds(positions), {
+          paddingTopLeft: [left + 22, top + 48],
+          paddingBottomRight: [size.x - right + 22, size.y - bottom + 12],
+          animate: false, maxZoom: map.getZoom(),
+        })
+      }
+    } else if (previous === 0 && layout === 'portrait') {
+      // Growing the empty sheet must not cover the user's first pin.
+      const p = map.latLngToContainerPoint(pins[0])
+      if (p.y > bottom - 8) map.panBy([0, p.y - bottom + 24], { animate: false })
+    }
+  }, [map, layout, pins, ready])
+  return null
+}
+
+// Keep cards in the visible portion of the map, including above the phone sheet.
+function Card({ pin, index, selected, layout }: { pin: Row; index: number; selected: boolean; layout: Layout }) {
+  const map = useMap()
+  const reduced = useReducedMotion()
+  const el = useRef<HTMLDivElement>(null)
+  const { lat, lng } = pin
+
+  useLayoutEffect(() => {
+    const card = el.current!
+    const tip = layout === 'landscape' ? 13 : 19
+    function position() {
+      const p = map.latLngToContainerPoint([lat, lng])
+      const { left, right, top, bottom } = visibleBounds(map, layout)
+      card.style.maxWidth = Math.max(150, right - left) + 'px'
+      const w = card.offsetWidth
+      const h = card.offsetHeight
+      const x = p.x + 24 + w <= right ? p.x + 24 : p.x - w - 24
+      let y = p.y - tip - h / 2
+      const fits = x >= left && x + w <= right
+      if (!fits) y = p.y - h - 48 > top ? p.y - h - 48 : p.y + 10
+      card.style.left = Math.max(left, Math.min(fits ? x : p.x - w / 2, right - w)) + 'px'
+      card.style.top = Math.max(top, Math.min(y, bottom - h)) + 'px'
+      card.style.visibility = p.x < left - 10 || p.y < top || p.x > right + 10 || p.y > bottom + 18 ? 'hidden' : 'visible'
+    }
+    const { left, right, top, bottom } = visibleBounds(map, layout)
+    const target = map.latLngToContainerPoint([lat, lng])
+    if (selected && (target.x < left + 18 || target.x > right - 18 || target.y < top + 42 || target.y > bottom - 8)) {
+      map.panBy([target.x - (left + right) / 2, target.y - (top + bottom) / 2],
+        { animate: !reduced, duration: 0.28 })
+    }
+    position()
+    map.on('move zoom resize', position)
+    return () => { map.off('move zoom resize', position) }
+  }, [map, lat, lng, layout, selected, reduced, pin.address])
+
+  return <motion.div ref={el} className="map-card pointer-events-none absolute rounded-lg bg-white px-3 py-2"
+    initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}
+    transition={{ duration: 0.14 }} role="tooltip">
+    <strong className="block text-lg leading-[25px] font-medium">Pin #{index}</strong>
+    <span className="mt-1 flex items-center gap-1 text-xs leading-[17px] whitespace-nowrap text-muted">
+      <Icon name="location" size={12} />{formatPoint(pin)}
+    </span>
+    {selected && pin.address && <p className="mt-1 max-w-[214px] text-xs leading-4 wrap-anywhere text-neutral-600">
+      {formatAddress(pin.address)}
+    </p>}
+  </motion.div>
+}
+
+function MapControls() {
+  const map = useMap()
+  const [zoom, setZoom] = useState(map.getZoom())
+  useMapEvents({ zoomend: () => setZoom(map.getZoom()) })
+  const wrapper = useRef<HTMLDivElement>(null)
+  useEffect(() => { L.DomEvent.disableClickPropagation(wrapper.current!) }, [])
+  return <div ref={wrapper} className="zoom-buttons absolute flex flex-col overflow-hidden rounded-lg bg-white shadow-md">
+    <button aria-label="Zoom in" disabled={zoom >= map.getMaxZoom()} onClick={() => map.zoomIn()}>
+      <Icon name="plus" size={19} />
+    </button>
+    <button aria-label="Zoom out" disabled={zoom <= map.getMinZoom()} onClick={() => map.zoomOut()}>
+      <Icon name="minus" size={19} />
+    </button>
+  </div>
+}
+
+// Adapt the warm road colors of the live OSM layer to the cooler Figma palette.
+// The filter is scoped to the tiles so markers and controls retain their contrast.
+function MapPalette() {
+  return <svg width="0" height="0" aria-hidden="true" className="absolute">
+    <defs>
+      <filter id="pinboard-colors" colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+        <feColorMatrix in="SourceGraphic" result="land" values="
+          1.94 -.22 -.76 0 .07
+          .40  .68 -.16 0 .12
+          .14  .38  .36 0 .16
+          0    0    0   1 0" />
+        <feColorMatrix in="SourceGraphic" result="roads" values="
+          -.245 .765 .32 0 .17
+          -.10  .65  .24 0 .23
+           .07  .47  .14 0 .32
+           0    0    0   1 0" />
+        <feBlend in="land" in2="roads" mode="darken" />
+      </filter>
+    </defs>
+  </svg>
+}
+
+export function PinMap(props: MapProps) {
+  const { layout, pins, active, selected, expanded } = props
+  const [offline, setOffline] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
+  const reduced = useReducedMotion()
+
+  return <>
+    <MapPalette />
+    <MapContainer className="pin-map absolute inset-0 z-0" {...initial[layout]}
+      attributionControl={false} zoomControl={false} doubleClickZoom={false} minZoom={2} maxZoom={19}
+      zoomAnimation={!reduced} fadeAnimation={!reduced} worldCopyJump>
+      <TileLayer key={attempt} url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19}
+        eventHandlers={{
+          tileload: () => setLoading(false),
+          tileerror: () => { setLoading(false); setOffline(true) },
+          load: event => {
+            const tiles = (event.target as L.TileLayer).getContainer()?.querySelectorAll<HTMLImageElement>('img.leaflet-tile')
+            if (tiles?.length) {
+              setLoading(false)
+              setOffline(Array.from(tiles).some(tile => tile.complete && !tile.naturalWidth))
+            }
+          },
+        }} />
+      <MapEvents {...props} />
+      {pins.map((pin, i) => <MapPin key={pin.key} {...props} pin={pin} index={i + 1} />)}
+      <AnimatePresence>
+        {active && !expanded && <Card key={active.key} pin={active} layout={layout}
+          index={pins.indexOf(active) + 1} selected={active.key === selected} />}
+      </AnimatePresence>
+      <MapControls />
+    </MapContainer>
+    {loading && <div role="status" className="map-loading pointer-events-none absolute z-10 grid place-items-center">
+      <div className="rounded-full bg-white p-3 shadow-md"><Spinner /><span className="sr-only">Loading map</span></div>
+    </div>}
+    {offline && <button className="tile-retry absolute top-3 right-3 z-10 rounded-lg bg-white px-3 py-2 text-sm shadow"
+      onClick={() => { setAttempt(n => n + 1); setOffline(false); setLoading(true) }}>Map unavailable · Retry</button>}
+    <div className="credits absolute right-0 z-10 bg-white/90 px-1.5 text-[11px] leading-[17px] text-neutral-700">
+      © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"
+        className="underline">OpenStreetMap</a> contributors
+    </div>
+  </>
+}

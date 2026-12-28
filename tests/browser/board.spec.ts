@@ -1,0 +1,276 @@
+import { test as base, expect, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { hash } from 'argon2'
+import { readConfig } from '../../server/config.js'
+import { connectDatabase } from '../../server/db.js'
+
+const db = connectDatabase(readConfig().DATABASE_URL)
+
+const test = base.extend<{ account: { email: string; password: string; id: string } }>({
+  account: async ({ page }, use) => {
+    const password = randomUUID()
+    const { email, id } = await db.prisma.user.create({
+      data: { email: randomUUID() + '@example.test', passwordHash: await hash(password) },
+    })
+    const errors: Error[] = []
+    page.on('pageerror', error => errors.push(error))
+    // No public tile requests in automated tests.
+    await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#eef3f6"/></svg>',
+    }))
+    try {
+      await use({ email, password, id })
+      expect(errors).toEqual([])
+    } finally {
+      await page.request.post('/api/auth/logout', { headers: { 'X-Pinboard': '1' } })
+      await db.prisma.user.delete({ where: { id } })
+    }
+  },
+})
+
+test.afterAll(async () => db.close())
+
+async function login(page: Page, account: { email: string; password: string }) {
+  await page.goto('/')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Log in' }).click()
+  await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+}
+
+test('login matches the desktop frame and validates both fields', async ({ page, account }) => {
+  await page.goto('/')
+  await expect(page.locator('.login-card')).toHaveCSS('width', '400px')
+  await expect(page.locator('.login-card')).toHaveCSS('height', '494px')
+  await page.getByRole('button', { name: 'Log in' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(2)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill('incorrect')
+  await page.getByRole('button', { name: 'Log in' }).click()
+  await expect(page.getByRole('alert')).toContainText('Incorrect email or password')
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('No Result Found')).toBeVisible()
+  await expect(page.locator('.pin-panel')).toHaveCSS('height', '800px')
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await expect(page.getByText('Account Login')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Account Login')).toBeVisible()
+})
+
+test('map and list stay aligned through drop, hover, drag, reload and deletion', async ({ page, account }) => {
+  await login(page, account)
+  const rows = page.locator('.pin-row')
+  const markers = page.locator('.map-marker')
+  await page.mouse.click(720, 310)
+  await expect(rows.first()).toContainText('100 Flinders Street')
+  await page.mouse.click(920, 410)
+  await expect(markers).toHaveCount(2)
+  await expect(rows.last()).toContainText('100 Flinders Street')
+  await markers.last().hover()
+  await expect(page.getByRole('tooltip')).toContainText('Pin #2')
+  await rows.first().hover()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Pin #1' })).toBeVisible()
+  await rows.last().hover()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Pin #2' })).toBeVisible()
+  await expect(page.getByRole('tooltip')).toHaveCount(1)
+  await page.mouse.move(605, 305)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  const initial = await rows.first().innerText()
+  const savedCache = () => page.evaluate(id =>
+    JSON.parse(localStorage.getItem('pinboard.v1.' + id) || '[]'), account.id)
+  const before = await savedCache()
+  expect(before).toHaveLength(2)
+  await page.mouse.move(720, 285)
+  await page.mouse.down()
+  await page.mouse.move(855, 235, { steps: 14 })
+  await page.mouse.up()
+  await expect.poll(async () => (await savedCache())[0].lat).not.toBe(before[0].lat)
+  await expect(rows.first()).toContainText('100 Flinders Street')
+  const moved = await rows.first().innerText()
+  expect(initial).not.toBe(moved)
+  await page.reload()
+  await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+  await expect(rows).toHaveCount(2)
+  expect(await rows.first().innerText()).toBe(moved)
+  await page.getByRole('button', { name: 'Delete Pin #1' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(markers).toHaveCount(2)
+  for (const n of [1, 0]) {
+    await page.getByRole('button', { name: 'Delete Pin #1' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(markers).toHaveCount(n)
+    await expect(rows).toHaveCount(n)
+    await expect.poll(savedCache).toHaveLength(n)
+  }
+  await expect(page.getByText('No Result Found')).toBeVisible()
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await expect(page.getByText('Account Login')).toBeVisible()
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('pinboard.')))).toEqual([])
+})
+
+test('server failures preserve saved pins, support address retry and restore failed deletes', async ({ page, account }) => {
+  await login(page, account)
+  await page.route('**/api/pins/*/address', route => route.abort(), { times: 1 })
+  await page.mouse.click(710, 390)
+  await page.getByRole('button', { name: /Retry address/ }).click()
+  await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+  await page.route('**/api/pins/*', route => route.abort(), { times: 1 })
+  await page.getByRole('button', { name: 'Delete Pin #1' }).click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.locator('.map-marker')).toHaveCount(1)
+  await page.route('**/api/pins', route => route.abort(), { times: 1 })
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('Showing saved pins')
+  await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+  await expect(page.getByRole('button', { name: 'Delete Pin #1' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Delete Pin #1' })).toBeEnabled()
+})
+
+test('restores a distant pin, supports keyboard controls and ignores blocked local storage', async ({ page, account }) => {
+  await db.prisma.pin.create({ data: { userId: account.id, lat: 14.5995, lng: 120.9842, address: 'Manila' } })
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Storage blocked', 'SecurityError') } })
+  })
+  await login(page, account)
+  const pin = page.locator('.map-marker')
+  await expect(pin).toBeInViewport({ ratio: 1 })
+  expect((await pin.boundingBox())!.x).toBeGreaterThan(384)
+  await pin.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tooltip')).toContainText('Manila')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  const trash = page.getByRole('button', { name: 'Delete Pin #1' })
+  await trash.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(trash).toBeFocused()
+  await page.locator('.pin-map').focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.pin-row').last()).toContainText('100 Flinders Street')
+  await expect(pin).toHaveCount(2)
+  await page.reload()
+  await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+  await expect(pin).toHaveCount(2)
+})
+
+test('a failed tile layer offers a working retry without changing pins', async ({ page, account }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort())
+  await login(page, account)
+  const retry = page.getByRole('button', { name: /Map unavailable/ })
+  await expect(retry).toBeVisible()
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
+  }))
+  await retry.click()
+  await expect(page.locator('.leaflet-tile-loaded').first()).toBeAttached()
+  await expect(retry).toHaveCount(0)
+  await expect(page.getByText('No Result Found')).toBeVisible()
+})
+
+test.describe('phone layouts', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Firefox does not provide mobile viewport emulation.')
+  test.use({ viewport: { width: 414, height: 800 }, isMobile: true, hasTouch: true })
+
+  test('short landscape login fits, and the first pin stays above the growing sheet', async ({ page, account }) => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: 'Log in' })).toBeInViewport({ ratio: 1 })
+    await page.setViewportSize({ width: 320, height: 568 })
+    await login(page, account)
+    const top = (await page.locator('.pin-panel').boundingBox())!.y
+    await page.touchscreen.tap(120, Math.floor(top - 9))
+    await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
+    const pin = (await page.locator('.map-marker').boundingBox())!
+    expect(pin.y + pin.height).toBeLessThan((await page.locator('.pin-panel').boundingBox())!.y)
+    await page.setViewportSize({ width: 568, height: 320 })
+    await page.getByRole('button', { name: 'Show Pin #1 on map' }).tap()
+    await expect(page.getByRole('tooltip')).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: 'Delete Pin #1' }).tap()
+    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: 'Cancel' }).tap()
+    await expect(page.locator('.map-marker')).toHaveCount(1)
+  })
+
+  test('portrait sheet scrolls, expands and collapses on row tap, then survives rotation', async ({ page, account }) => {
+    await login(page, account)
+    const panel = page.locator('.pin-panel')
+    const handle = page.locator('.sheet-handle')
+    const rows = page.locator('.pin-row')
+    await expect(panel).toHaveCSS('height', '240px')
+    const points = [[100, 180], [205, 220], [285, 265], [145, 350], [313, 362], [212, 395]]
+    for (const [i, [x, y]] of points.entries()) {
+      await page.touchscreen.tap(x, y)
+      await expect(rows).toHaveCount(i + 1)
+      await expect(rows.last()).toContainText('100 Flinders Street')
+    }
+    await expect(panel).toHaveCSS('height', '320px')
+    await expect.poll(() => page.locator('#pin-rows').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await handle.tap()
+    await expect(panel).toHaveCSS('height', '730px')
+    await page.getByRole('button', { name: 'Show Pin #5 on map' }).tap()
+    await expect(panel).toHaveCSS('height', '320px')
+    await expect(page.getByRole('tooltip')).toContainText('Pin #5')
+    await expect(page.getByRole('tooltip')).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'Show Pin #5 on map' })).toHaveAttribute('aria-pressed', 'true')
+    await page.setViewportSize({ width: 896, height: 414 })
+    await expect(panel).toHaveCSS('width', '360px')
+    await expect(panel).toHaveCSS('height', '344px')
+    await page.getByRole('button', { name: 'Show Pin #2 on map' }).tap()
+    await expect(page.getByRole('tooltip').filter({ hasText: 'Pin #2' })).toBeVisible()
+    await expect(page.getByRole('tooltip')).toHaveCount(1)
+    await expect(page.getByRole('tooltip')).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: 'Delete Pin #2' }).tap()
+    await page.getByRole('button', { name: 'Delete', exact: true }).tap()
+    await expect(page.locator('.map-marker')).toHaveCount(5)
+    await expect(rows).toHaveCount(5)
+  })
+
+  test('touch dragging a marker persists one updated pin', async ({ page, account, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Continuous touch events require Chromium.')
+    await login(page, account)
+    await page.touchscreen.tap(130, 220)
+    const row = page.locator('.pin-row')
+    await expect(row).toContainText('100 Flinders Street')
+    const coords = row.locator('.row-target span').last()
+    const before = await coords.innerText()
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 130, y: 196 }] })
+    for (let i = 1; i <= 15; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 130 + i * 8, y: 196 + i * 4 }] })
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(coords).not.toHaveText(before)
+    await expect(row).toContainText('100 Flinders Street')
+    const after = await coords.innerText()
+    await page.reload()
+    await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
+    await expect(page.locator('.map-marker')).toHaveCount(1)
+    await expect(coords).toHaveText(after)
+  })
+
+  test('touch dragging the sheet never creates a marker, and zoom controls do not drop pins', async ({ page, account, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Continuous touch events require Chromium.')
+    await login(page, account)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 207, y: 574 }] })
+    for (const y of [550, 485, 410, 355, 290, 230, 175, 125]) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 207, y }] })
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(page.locator('.sheet-handle')).toHaveAttribute('aria-expanded', 'true')
+    await page.locator('.sheet-handle').tap()
+    await expect(page.locator('.pin-panel')).toHaveCSS('height', '240px')
+    await page.getByRole('button', { name: 'Zoom in' }).tap()
+    await expect(page.locator('.map-marker')).toHaveCount(0)
+    await expect(page.getByText('No Result Found')).toBeVisible()
+  })
+})
