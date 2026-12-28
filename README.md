@@ -2,7 +2,7 @@
 
 Drop a pin, drag it to refine the location, and return to your saved places after signing in. Hover a row to preview its marker, or select a row or marker to see the full address. Tap an empty spot on the map to clear a selection. With no pin selected, a single tap adds a pin.
 
-On phones, the selected row shows the full address. In portrait, tap or drag the **Pin Lists** handle to expand the sheet. In landscape, the sidebar scrolls to the selected pin and the tooltip shows its number and coordinates.
+On phones, the selected row shows the full address. In portrait, tap or drag the **Pin Lists** handle to expand the sheet. In landscape, the sidebar scrolls to the selected pin and the tooltip shows its number and coordinates. If you drag a pin over the list, the marker stays visible and the map pans on release to show the drop location.
 
 ![Placing three pins around Melbourne, moving one and confirming a deletion](docs/pinboard.gif)
 
@@ -31,7 +31,7 @@ Open [127.0.0.1:5173](http://127.0.0.1:5173) and sign in with `REVIEWER_EMAIL` a
 - **Client** — React, TypeScript, Tailwind CSS, Zustand, React Leaflet and Framer Motion. The map and list share one collection. The board supports keyboard navigation, reduced motion and a portrait sheet that collapses when a pin is selected.
 - **Server** — Express validates requests with Zod. Argon2id protects passwords. PostgreSQL holds sessions and each account’s pins. The browser receives an HTTP-only session cookie. Every pin operation checks ownership.
 - **Persistence** — PostgreSQL is authoritative. A per-account `localStorage` cache shows the last confirmed pins while the list loads. If loading fails, the snapshot stays read-only until retry. Logout clears the cache.
-- **Addresses** — Coordinates save first. A failed lookup leaves the pin available for retry. A delayed result cannot overwrite a newer position. Deletion requires confirmation and rolls back on failure.
+- **Addresses** — Coordinates save first. On refresh, the tab reads unfinished lookups from `sessionStorage`. It resumes a lookup only if the pin is unchanged and still needs an address. Failed lookups offer a manual retry. A delayed result cannot overwrite a newer position. Deletion requires confirmation and rolls back on failure.
 
 ## Checks
 

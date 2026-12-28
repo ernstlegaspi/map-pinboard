@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { Coordinates, Pin } from '../../shared/models'
 import { api, ApiError, messageOf } from './api'
-import { readCache, writeCache } from './cache'
+import { readCache, takeLookups, writeCache, writeLookups } from './cache'
 
 export type Row = Pin & { key: string; status?: 'saving' | 'locating' }
 type State = {
@@ -11,6 +11,7 @@ type State = {
 }
 
 const row = (pin: Pin): Row => ({ ...pin, key: pin.id })
+const revision = (pin: Pin) => pin.id + ':' + pin.updatedAt
 
 export function createBoard(userId: string, signedOut: () => void) {
   const cached = readCache(userId)
@@ -24,6 +25,7 @@ export function createBoard(userId: string, signedOut: () => void) {
   function expire() {
     active = false
     writeCache(userId, null)
+    writeLookups(userId, [])
     signedOut()
   }
 
@@ -37,6 +39,14 @@ export function createBoard(userId: string, signedOut: () => void) {
     if (active) writeCache(userId, [...confirmed.values()])
   }
 
+  // Snapshot before browser cancellation can turn an unfinished request into a failure.
+  function rememberLookups() {
+    const { pins, phase } = getState()
+    if (active && phase === 'ready') {
+      writeLookups(userId, pins.filter(pin => pin.status === 'locating').map(revision))
+    }
+  }
+
   async function load() {
     const attempt = ++generation
     setState({ phase: 'loading', error: '' })
@@ -46,7 +56,12 @@ export function createBoard(userId: string, signedOut: () => void) {
       confirmed.clear()
       pins.forEach(pin => confirmed.set(pin.id, pin))
       persist()
-      setState({ pins: pins.map(row), phase: 'ready' })
+      const rows = pins.map(row)
+      setState({ pins: rows, phase: 'ready' })
+      const interrupted = takeLookups(userId)
+      for (const pin of rows) {
+        if (!pin.address && interrupted.has(revision(pin))) void resolveAddress(pin)
+      }
     } catch (cause) {
       if (active && attempt === generation) {
         setState({ phase: 'failed' })
@@ -129,8 +144,12 @@ export function createBoard(userId: string, signedOut: () => void) {
     store, load, save, remove, resolveAddress, expire,
     start() {
       active = true
+      window.addEventListener('pagehide', rememberLookups)
       void load()
-      return () => { active = false }
+      return () => {
+        active = false
+        window.removeEventListener('pagehide', rememberLookups)
+      }
     },
     dismiss: () => setState({ error: '' }),
   }

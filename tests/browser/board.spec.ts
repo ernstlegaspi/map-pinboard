@@ -296,10 +296,45 @@ test('the last pin fades in place with its row and leaves the portrait completio
   await expect(icon).toHaveAttribute('d', initialIcon!)
 })
 
+async function interruptLookups(page: Page, count: number, beforeRefresh: () => Promise<void>) {
+  const pending = Promise.withResolvers<void>()
+  await page.route('**/api/pins/*/address', async route => {
+    await pending.promise
+    await route.abort()
+  }, { times: count })
+  try {
+    await beforeRefresh()
+    await page.reload()
+  } finally {
+    pending.resolve()
+  }
+}
+
+test('a refresh resumes only interrupted lookups whose pin has not moved elsewhere', async ({ page, account }) => {
+  await login(page, account)
+  const rows = page.locator('.pin-row')
+  await interruptLookups(page, 2, async () => {
+    await page.mouse.click(710, 390)
+    await expect(rows.first()).toContainText('Finding address…')
+    await page.mouse.click(810, 475)
+    await expect(rows.nth(1)).toContainText('Finding address…')
+    // Another tab moves the second pin while the original lookup is still pending.
+    const second = await db.prisma.pin.findFirstOrThrow({
+      where: { userId: account.id }, orderBy: { createdAt: 'desc' },
+    })
+    await db.prisma.pin.update({ where: { id: second.id }, data: { lat: -37.82 } })
+  })
+  await expect(rows.first()).toContainText('100 Flinders Street')
+  await expect(rows.nth(1).getByRole('button', { name: /Retry address/ })).toBeEnabled()
+})
+
 test('server failures preserve saved pins, support address retry and restore failed deletes', async ({ page, account }) => {
   await login(page, account)
   await page.route('**/api/pins/*/address', route => route.abort(), { times: 1 })
   await page.mouse.click(710, 390)
+  await expect(page.getByRole('button', { name: /Retry address/ })).toBeVisible()
+  await page.reload()
+  await expect(page.locator('#pin-rows')).toHaveAttribute('aria-busy', 'false')
   await page.getByRole('button', { name: /Retry address/ }).click()
   await expect(page.locator('.pin-row')).toContainText('100 Flinders Street')
   await page.route('**/api/pins/*', route => route.abort(), { times: 1 })
@@ -619,6 +654,27 @@ test.describe('phone layouts', () => {
     await expect(rows).toHaveCount(5)
   })
 
+  async function dragPin(page: Page, from: number[], to: number[]) {
+    const cdp = await page.context().newCDPSession(page)
+    const [x, y] = from
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    for (let i = 1; i <= 15; i++) {
+      const point = { x: x + (to[0] - x) * i / 15, y: y + (to[1] - y) * i / 15 }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] })
+    }
+    await expect.poll(() => clearOfList(page)).toBe(true)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await cdp.detach()
+  }
+
+  function clearOfList(page: Page) {
+    return page.locator('.map-marker').evaluate(el => {
+      const marker = el.getBoundingClientRect()
+      const panel = document.querySelector('.pin-panel')!.getBoundingClientRect()
+      return marker.bottom <= panel.top || marker.left >= panel.right
+    })
+  }
+
   test('touch dragging a marker persists one updated pin', async ({ page, account, browserName }) => {
     test.skip(browserName !== 'chromium', 'Continuous touch events require Chromium.')
     await login(page, account)
@@ -627,12 +683,7 @@ test.describe('phone layouts', () => {
     await expect(row).toContainText('100 Flinders Street')
     const coords = row.locator('.row-target span').last()
     const before = await coords.innerText()
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 130, y: 196 }] })
-    for (let i = 1; i <= 15; i++) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 130 + i * 8, y: 196 + i * 4 }] })
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await dragPin(page, [130, 196], [250, 256])
     await expect(coords).not.toHaveText(before)
     await expect(row).toContainText('100 Flinders Street')
     const after = await coords.innerText()
@@ -641,6 +692,44 @@ test.describe('phone layouts', () => {
     await expect(page.locator('.map-marker')).toHaveCount(1)
     await expect(coords).toHaveText(after)
   })
+
+  // Expected coordinates are the original map points under the pin tip, before any pan.
+  for (const { layout, width, height, start, grip, end, lat, lng } of [
+    { layout: 'portrait', width: 414, height: 800, start: [146, 272], grip: 24, end: [180, 546],
+      lat: -37.9685607583, lng: 145.0064849854 },
+    { layout: 'landscape', width: 896, height: 414, start: [618, 192], grip: 15, end: [350, 235],
+      lat: -37.8661807853, lng: 144.6157836914 },
+  ]) {
+    test(`${layout} keeps a dragged pin clear of the list and resumes its lookup on reload`, async ({ page, account, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Continuous touch events require Chromium.')
+      await page.setViewportSize({ width, height })
+      await login(page, account)
+      await page.touchscreen.tap(start[0], start[1])
+      const address = page.locator('.pin-address')
+      await expect(address).toContainText('100 Flinders Street')
+      const saved = () => db.prisma.pin.findMany({ where: { userId: account.id } })
+      const [original] = await saved()
+      await interruptLookups(page, 1, async () => {
+        await dragPin(page, [start[0], start[1] - grip], [end[0], end[1] - grip])
+        await expect(address).toHaveText('Finding address…')
+        expect(await clearOfList(page)).toBe(true)
+        const [moved] = await saved()
+        expect(moved.id).toBe(original.id)
+        expect(moved.lat).toBeCloseTo(lat, 8)
+        expect(moved.lng).toBeCloseTo(lng, 8)
+        expect(moved.address).toBeNull()
+      })
+      await expect(address).toContainText('100 Flinders Street')
+      await expect(page.locator('.map-marker')).toHaveCount(1)
+      expect(await clearOfList(page)).toBe(true)
+      expect(await saved()).toMatchObject([{
+        id: original.id, lat: expect.closeTo(lat, 8), lng: expect.closeTo(lng, 8),
+        address: expect.stringContaining('100 Flinders Street'),
+      }])
+      await page.locator('.map-marker').tap()
+      await expect(page.getByRole('tooltip')).toContainText('Pin #1')
+    })
+  }
 
   test('touch dragging the sheet never creates a marker, and zoom controls do not drop pins', async ({ page, account, browserName }) => {
     test.skip(browserName !== 'chromium', 'Continuous touch events require Chromium.')

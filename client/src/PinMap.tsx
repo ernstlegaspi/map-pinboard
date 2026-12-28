@@ -56,6 +56,7 @@ const initial: Record<Layout, { center: [number, number]; zoom: number }> = {
 function MapPin({ pin, index, active, layout, ready, board, choose, selected, preview }: {
   pin: Row; index: number
 } & Pick<MapProps, 'active' | 'layout' | 'ready' | 'board' | 'choose' | 'selected' | 'preview'>) {
+  const map = useMap()
   const marker = useRef<L.Marker>(null)
   const { host, icon } = useMemo(() => markerFor(layout).createIcon(), [layout])
   const present = useIsPresent()
@@ -91,8 +92,19 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
           }
         },
         dragstart: () => choose(null),
+        drag: event => {
+          const target = event.target as L.Marker
+          const offset = dragOverflow(map, layout, target.getLatLng())
+          // Keep the icon visible without changing Leaflet's geographic drag position.
+          target.getElement()!.style.translate = offset.x || offset.y ? `${-offset.x}px ${-offset.y}px` : ''
+        },
         dragend: event => {
-          const { lat, lng } = (event.target as L.Marker).getLatLng().wrap()
+          const target = event.target as L.Marker
+          const point = target.getLatLng()
+          const offset = dragOverflow(map, layout, point)
+          target.getElement()!.style.translate = ''
+          if (offset.x || offset.y) map.panBy(offset, { animate: false })
+          const { lat, lng } = point.wrap()
           const latest = board.store.getState().pins.find(item => item.key === pin.key)
           if (latest) void board.save({ lat, lng }, latest)
         },
@@ -116,6 +128,15 @@ function visibleBounds(map: L.Map, layout: Layout) {
   const left = portrait ? 8 : panel.offsetLeft + panel.offsetWidth + 8
   const bottom = height - (portrait ? Math.ceil(parseFloat(getComputedStyle(panel).minHeight)) : 0) - creditInset
   return { left, right: width - 8, top: 8, bottom }
+}
+
+function dragOverflow(map: L.Map, layout: Layout, point: L.LatLng) {
+  const area = visibleBounds(map, layout)
+  const icon = markerFor(layout).bounds(map.latLngToContainerPoint(point), 0)
+  return L.point(
+    Math.min(0, icon.left - area.left) + Math.max(0, icon.right - area.right),
+    Math.min(0, icon.top - area.top) + Math.max(0, icon.bottom - area.bottom),
+  )
 }
 
 function markerBounds(map: L.Map, layout: Layout, pins: Row[], gap = 4) {

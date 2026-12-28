@@ -6,11 +6,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, method = 'GET', data?: unknown): Promise<T> {
+type RequestOptions = { data?: unknown; keepalive?: boolean }
+
+async function request<T>(url: string, method = 'GET', { data, keepalive }: RequestOptions = {}): Promise<T> {
   let response: Response
   try {
     response = await fetch('/api/' + url, {
-      method,
+      method, keepalive,
       credentials: 'same-origin',
       signal: AbortSignal.timeout(25_000),
       headers: data ? { 'X-Pinboard': '1', 'Content-Type': 'application/json' } : { 'X-Pinboard': '1' },
@@ -29,12 +31,13 @@ async function request<T>(url: string, method = 'GET', data?: unknown): Promise<
 
 export const api = {
   me: () => request<{ user: Account | null }>('auth/me'),
-  login: (email: string, password: string) => request<{ user: Account }>('auth/login', 'POST', { email, password }),
+  login: (email: string, password: string) => request<{ user: Account }>('auth/login', 'POST', { data: { email, password } }),
   logout: () => request<void>('auth/logout', 'POST'),
   list: () => request<{ pins: Pin[] }>('pins'),
-  add: (point: Coordinates) => request<{ pin: Pin }>('pins', 'POST', point),
-  move: (id: string, point: Coordinates) => request<{ pin: Pin }>('pins/' + id, 'PATCH', point),
-  resolve: (id: string) => request<{ pin: Pin }>('pins/' + id + '/address', 'POST'),
+  add: (point: Coordinates) => request<{ pin: Pin }>('pins', 'POST', { data: point }),
+  move: (id: string, point: Coordinates) => request<{ pin: Pin }>('pins/' + id, 'PATCH', { data: point }),
+  // Navigation can otherwise cancel a pending lookup and report a spurious failure.
+  resolve: (id: string) => request<{ pin: Pin }>('pins/' + id + '/address', 'POST', { keepalive: true }),
   remove: (id: string) => request<void>('pins/' + id, 'DELETE'),
 }
 
