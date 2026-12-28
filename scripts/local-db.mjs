@@ -14,8 +14,11 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) {
 }
 const urlPrefix = 'postgresql://pinboard:'
 const run = (cmd, args) => {
+  // A long-lived postgres child must not hold a redirected npm output pipe
+  // open on Windows. The start command sends its log to .local/postgres.log.
+  const starting = cmd === 'pg_ctl' && args.at(-1) === 'start'
   const result = spawnSync(cmd, args, {
-    stdio: ['ignore', 'inherit', 'inherit'],
+    stdio: starting ? 'ignore' : ['ignore', 'inherit', 'inherit'],
     windowsHide: true,
   })
   if (result.error) throw result.error

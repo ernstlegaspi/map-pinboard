@@ -13,6 +13,7 @@ import { api, messageOf } from './api'
 import type { Account } from '../../shared/models'
 
 const Board = lazy(() => import('./Board'))
+const sessionEvents = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pinboard.session') : null
 
 function Loading() {
   return <main className="grid min-h-dvh place-items-center bg-white">
@@ -28,6 +29,17 @@ function App() {
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    // Tabs share a session cookie. Re-check the server without broadcasting account data.
+    function refresh() {
+      setAccount(undefined)
+      setError('')
+      setAttempt(n => n + 1)
+    }
+    sessionEvents?.addEventListener('message', refresh)
+    return () => sessionEvents?.removeEventListener('message', refresh)
+  }, [])
+
+  useEffect(() => {
     let active = true
     api.me().then(({ user }) => {
       if (active) setAccount(user)
@@ -37,7 +49,10 @@ function App() {
     return () => { active = false }
   }, [attempt])
 
-  const signedOut = useCallback(() => setAccount(null), [])
+  const changeSession = useCallback((user: Account | null = null) => {
+    setAccount(user)
+    sessionEvents?.postMessage('changed')
+  }, [])
   if (account === undefined) {
     if (!error) return <Loading />
     return <main className="grid min-h-dvh place-items-center p-6">
@@ -50,9 +65,9 @@ function App() {
       </div>
     </main>
   }
-  if (!account) return <Login onSuccess={setAccount} />
+  if (!account) return <Login onSuccess={changeSession} />
   return <Suspense fallback={<Loading />}>
-    <Board key={account.id} account={account} onSignedOut={signedOut} />
+    <Board key={account.id} account={account} onSignedOut={changeSession} />
   </Suspense>
 }
 

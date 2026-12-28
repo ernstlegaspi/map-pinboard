@@ -15,7 +15,7 @@
     "local:stop": "node scripts/local-db.mjs stop",
     "dev": "concurrently -k -n api,web \"npm run dev:api\" \"npm run dev:web\"",
     "dev:web": "vite",
-    "dev:api": "tsx watch server/index.ts",
+    "dev:api": "node --watch --import tsx server/index.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx server/seed.ts",

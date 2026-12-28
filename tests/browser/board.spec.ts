@@ -15,7 +15,7 @@ const test = base.extend<{ account: { email: string; password: string; id: strin
     const errors: Error[] = []
     page.on('pageerror', error => errors.push(error))
     // No public tile requests in automated tests.
-    await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({
+    await page.context().route('https://tile.openstreetmap.org/**', route => route.fulfill({
       contentType: 'image/svg+xml',
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#eef3f6"/></svg>',
     }))
@@ -57,6 +57,18 @@ test('login matches the desktop frame and validates both fields', async ({ page,
   await expect(page.getByText('Account Login')).toBeVisible()
   await page.reload()
   await expect(page.getByText('Account Login')).toBeVisible()
+})
+
+test('login and logout update other tabs sharing the session', async ({ page, account }) => {
+  const other = await page.context().newPage()
+  await other.goto('/')
+  await expect(other.getByText('Account Login')).toBeVisible()
+  await login(page, account)
+  await expect(other.getByText('No Result Found')).toBeVisible()
+  await other.getByRole('button', { name: 'Log out' }).click()
+  await expect(page.getByText('Account Login')).toBeVisible()
+  await expect(page.locator('#pin-rows')).toHaveCount(0)
+  await other.close()
 })
 
 test('map and list stay aligned through drop, hover, drag, reload and deletion', async ({ page, account }) => {
