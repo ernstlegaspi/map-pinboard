@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import L, { type LeafletMouseEvent } from 'leaflet'
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'framer-motion'
 import 'leaflet/dist/leaflet.css'
 import type { Layout } from './Board'
 import type { BoardActions, Row } from './boardStore'
 import { formatAddress, formatPoint } from './coordinates'
 import { Icon, Spinner } from './Icons'
 import { placeTooltip } from './tooltip'
+import { usePinFade } from './usePinFade'
 
 type MapProps = {
   layout: Layout
@@ -23,11 +25,15 @@ type MapProps = {
 
 function markerStyle(width: number, height: number, anchorY: number) {
   return {
-    icon: L.divIcon({
-      className: 'map-marker',
-      html: '<img alt="" src="/MapPin.svg" width="30" height="44" draggable="false"/>',
-      iconSize: [width, height], iconAnchor: [width / 2, anchorY],
-    }),
+    createIcon() {
+      // Leaflet positions the marker. React owns the image so it can fade with its row.
+      const host = document.createElement('div')
+      const icon = L.divIcon({
+        className: 'map-marker', html: host,
+        iconSize: [width, height], iconAnchor: [width / 2, anchorY],
+      })
+      return { host, icon }
+    },
     // Reserve the marker image and a little space around its shadow.
     bounds({ x, y }: L.Point) {
       return {
@@ -51,16 +57,22 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
   pin: Row; index: number
 } & Pick<MapProps, 'active' | 'layout' | 'ready' | 'board' | 'choose' | 'selected' | 'preview'>) {
   const marker = useRef<L.Marker>(null)
+  const { host, icon } = useMemo(() => markerFor(layout).createIcon(), [layout])
+  const present = useIsPresent()
+  const fade = usePinFade()
   const position = useMemo(() => L.latLng(pin.lat, pin.lng), [pin.lat, pin.lng])
   const primary = active?.key === pin.key
-  const draggable = ready && pin.status !== 'saving'
+  const draggable = present && ready && pin.status !== 'saving'
   const toggle = () => choose(pin.key === selected ? null : pin)
   useEffect(() => {
-    marker.current?.getElement()?.setAttribute('aria-label', 'Pin #' + index + '. ' + formatPoint(pin))
-  }, [index, pin, layout])
+    const element = marker.current?.getElement()
+    if (!element) return
+    element.inert = !present
+    element.setAttribute('aria-label', 'Pin #' + index + '. ' + formatPoint(pin))
+  }, [index, pin, layout, present])
 
   return (
-    <Marker position={position} ref={marker} icon={markerFor(layout).icon}
+    <Marker position={position} ref={marker} icon={icon}
       draggable={draggable} autoPan autoPanPadding={[48, 48]} autoPanOnFocus={false}
       opacity={active && !primary && layout !== 'desktop' ? 0.4 : 1}
       zIndexOffset={primary ? 1000 : 0} bubblingMouseEvents={false}
@@ -85,7 +97,13 @@ function MapPin({ pin, index, active, layout, ready, board, choose, selected, pr
           if (latest) void board.save({ lat, lng }, latest)
         },
       }}
-    />
+    >
+      {createPortal(
+        <motion.img src="/MapPin.svg" alt="" draggable={false} initial={false}
+          animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade} />,
+        host,
+      )}
+    </Marker>
   )
 }
 
@@ -292,7 +310,9 @@ export function PinMap(props: MapProps) {
           },
         }} />
       <MapEvents {...props} />
-      {pins.map((pin, i) => <MapPin key={pin.key} {...props} pin={pin} index={i + 1} />)}
+      <AnimatePresence>
+        {pins.map((pin, i) => <MapPin key={pin.key} {...props} pin={pin} index={i + 1} />)}
+      </AnimatePresence>
       <AnimatePresence>
         {active && !expanded && <Card pin={active} pins={pins} layout={layout} selected={active.key === selected} />}
       </AnimatePresence>

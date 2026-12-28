@@ -235,6 +235,67 @@ test('map and list stay aligned through drop, hover, drag, reload and deletion',
   expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('pinboard.')))).toEqual([])
 })
 
+test('the last pin fades in place with its row and leaves the portrait completion state', async ({ page, account }) => {
+  await login(page, account)
+  const list = page.locator('#pin-rows')
+  const title = list.getByText('No Result Found')
+  const icon = list.locator('.placeholder svg path')
+  await expect(list.getByText('Just a moment...')).toHaveCount(0)
+  const search = await icon.getAttribute('d')
+  await page.setViewportSize({ width: 414, height: 800 })
+  await expect.poll(async () => (await title.boundingBox())?.y).toBe(690)
+  const initialIcon = await icon.getAttribute('d')
+  expect(initialIcon).not.toBe(search)
+
+  await page.mouse.click(200, 240)
+  const row = list.locator('.pin-row')
+  await expect(row).toContainText('100 Flinders Street')
+  await expect(page.locator('.pin-panel')).toHaveCSS('height', '320px')
+  await page.getByRole('button', { name: 'Delete Pin #1' }).click()
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+
+  // Inspect the browser's actual opacity animations without sleeping through a short fade.
+  const [exit] = await Promise.all([
+    page.evaluate(async () => {
+      const row = document.querySelector('.pin-row')!
+      const image = document.querySelector('.map-marker img')!
+      const startX = row.getBoundingClientRect().x
+      const fade = (el: Element) => el.getAnimations().find(({ effect }) =>
+        effect instanceof KeyframeEffect && effect.getKeyframes().at(-1)?.opacity === '0')
+      while (row.isConnected && image.isConnected) {
+        await new Promise(requestAnimationFrame)
+        const rowFade = fade(row)
+        const pinFade = fade(image)
+        if (!rowFade || !pinFade) continue
+        const opacity = Number(getComputedStyle(row).opacity)
+        if (opacity < 0.9) return {
+          durations: [rowFade, pinFade].map(animation => animation.effect!.getComputedTiming().duration),
+          offset: row.getBoundingClientRect().x - startX,
+          opacityGap: Math.abs(opacity - Number(getComputedStyle(image).opacity)),
+        }
+      }
+    }),
+    page.getByRole('button', { name: 'Delete', exact: true }).click(),
+  ])
+  expect(exit?.durations).toEqual([150, 150])
+  expect(exit?.offset).toBe(0)
+  expect(exit?.opacityGap).toBeLessThan(0.02)
+  await expect(row).toHaveCount(0)
+  await expect(page.locator('.map-marker')).toHaveCount(0)
+  await expect(page.locator('.pin-panel')).toHaveCSS('height', '240px')
+  await expect(icon).toHaveAttribute('d', search!)
+  await expect(title).toHaveCSS('color', 'rgb(115, 116, 120)')
+  expect((await title.boundingBox())?.y).toBe(700)
+  expect((await list.getByText('Your map pin list will show in here.').boundingBox())?.y).toBe(726)
+
+  await page.reload()
+  await expect(list).toHaveAttribute('aria-busy', 'false')
+  await expect(list.getByText('Just a moment...')).toHaveCount(0)
+  await expect(page.locator('.map-marker')).toHaveCount(0)
+  await expect(row).toHaveCount(0)
+  await expect(icon).toHaveAttribute('d', initialIcon!)
+})
+
 test('server failures preserve saved pins, support address retry and restore failed deletes', async ({ page, account }) => {
   await login(page, account)
   await page.route('**/api/pins/*/address', route => route.abort(), { times: 1 })
@@ -246,6 +307,11 @@ test('server failures preserve saved pins, support address retry and restore fai
   await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(page.locator('.map-marker')).toHaveCount(1)
+  await expect(page.locator('.map-marker img')).toHaveCSS('opacity', '1')
+  await expect(page.locator('.map-marker')).not.toHaveAttribute('inert')
+  await expect(page.locator('.pin-row')).toHaveCSS('opacity', '1')
+  await expect(page.getByRole('button', { name: 'Delete Pin #1' })).toBeEnabled()
+  await expect(page.getByText('No Result Found')).toHaveCount(0)
   await page.route('**/api/pins', route => route.abort(), { times: 1 })
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('Showing saved pins')

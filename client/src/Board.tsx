@@ -43,6 +43,8 @@ export default function Board({ account, onSignedOut }: { account: Account; onSi
       }
     }
     window.addEventListener('resize', resize)
+    // The viewport can rotate between the first render and listener registration.
+    resize()
     window.addEventListener('keydown', escape)
     return () => {
       window.removeEventListener('resize', resize)

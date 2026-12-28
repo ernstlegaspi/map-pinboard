@@ -4,6 +4,7 @@ import { Icon, Spinner } from './Icons'
 import type { Layout } from './Board'
 import type { BoardActions, Row } from './boardStore'
 import { formatAddress, formatPoint } from './coordinates'
+import { usePinFade } from './usePinFade'
 
 interface Props {
   layout: Layout
@@ -60,17 +61,17 @@ function SheetHandle({ expanded, setExpanded }: Pick<Props, 'expanded' | 'setExp
   )
 }
 
-function Placeholder({ phase, desktop }: { phase: Props['phase']; desktop: boolean }) {
-  const iconGap = desktop ? 'mt-5' : 'mt-2.5'
+function Placeholder({ phase, search }: { phase: Props['phase']; search: boolean }) {
+  const iconGap = search ? 'mt-5' : 'mt-2.5'
   return <div role="status" className="placeholder flex flex-col items-center text-center text-muted">
     {phase === 'loading' ? <Spinner /> : (
-      <Icon name={desktop ? 'search' : 'outline'} className={phase === 'ready' ? 'text-[#89898a]' : undefined} />
+      <Icon name={search ? 'search' : 'outline'} className={phase === 'ready' ? 'text-[#89898a]' : undefined} />
     )}
     <p className={`text-base leading-[22px] font-semibold ${phase === 'loading' ? 'mt-3' : iconGap}`}>
       {phase === 'loading' ? 'Just a moment...' : phase === 'failed' ? 'Couldn’t load pins' : 'No Result Found'}
     </p>
     {phase === 'ready' && (
-      <p className={`text-xs leading-[17px] ${desktop ? 'mt-1' : 'mt-0.5'}`}>Your map pin list will show in here.</p>
+      <p className={`text-xs leading-[17px] ${search ? 'mt-1' : 'mt-0.5'}`}>Your map pin list will show in here.</p>
     )}
   </div>
 }
@@ -95,7 +96,9 @@ function Address({ pin, index, ready, selected, retry }: {
 export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
   board, expanded, setExpanded, choose, preview }: Props) {
   const portrait = layout === 'portrait'
+  const fade = usePinFade()
   const [confirm, setConfirm] = useState<string | null>(null)
+  const [deletedLastPin, setDeletedLastPin] = useState(false)
   const list = useRef<HTMLUListElement>(null)
   const previousSize = useRef(0)
 
@@ -103,6 +106,8 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
     if (pins.length > previousSize.current && pins.at(-1)?.status === 'saving') {
       list.current?.scrollTo({ top: list.current.scrollHeight })
     }
+    // A new or restored pin ends the portrait deletion completion state.
+    if (!previousSize.current && pins.length) setDeletedLastPin(false)
     previousSize.current = pins.length
   }, [pins])
 
@@ -122,7 +127,10 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
     setConfirm(null)
     if (pin.key === activeKey || pin.key === selectedKey) choose(null)
     void board.remove(pin)
-    if (pins.length === 1) setExpanded(false)
+    if (pins.length === 1) {
+      setDeletedLastPin(true)
+      setExpanded(false)
+    }
   }
 
   return (
@@ -136,8 +144,8 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
         <AnimatePresence initial={false} mode="popLayout">
           {!pins.length && (
             <motion.li key={'empty-' + phase} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-              <Placeholder phase={phase} desktop={layout === 'desktop'} />
+              exit={{ opacity: 0 }} transition={fade}>
+              <Placeholder phase={phase} search={layout === 'desktop' || (portrait && deletedLastPin)} />
             </motion.li>
           )}
           {pins.map((pin, i) => {
@@ -147,7 +155,7 @@ export function PinList({ layout, pins, activeKey, selectedKey, ready, phase,
             const asking = confirm === pin.key
             return (
               <motion.li key={pin.key} layout="position" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.18 }}
+                exit={{ opacity: 0 }} transition={{ duration: 0.18, opacity: fade }}
                 className="pin-row relative flex items-center" data-active={activeKey === pin.key}
                 data-selected={selectedKey === pin.key}
                 onMouseEnter={() => {

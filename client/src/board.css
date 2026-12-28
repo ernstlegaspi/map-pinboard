@@ -109,16 +109,20 @@
 .pin-map .leaflet-tile { filter: url("#pinboard-colors"); }
 .map-loading { inset: 0 0 var(--sheet) min(384px, 45%); }
 .board[data-layout="portrait"] .map-loading { left: 0; }
-.pin-map .map-marker { background: none; border: 0; transition: opacity .16s; }
-.pin-map .map-marker img {
+.pin-map .map-marker { background: none; border: 0; cursor: grab; transition: opacity .16s; }
+.pin-map .map-marker > div {
   animation: pin-drop .36s cubic-bezier(.22, .8, .33, 1) both;
+  height: 100%;
+  /* Keep Leaflet as the sole pointer target when crossing into a list row. */
+  pointer-events: none;
+}
+.pin-map .map-marker img {
   width: 100%;
   height: 100%;
   max-width: none;
-  cursor: grab;
   user-select: none;
 }
-.pin-map .leaflet-dragging, .pin-map .map-marker:active img { cursor: grabbing; }
+.pin-map .leaflet-dragging, .pin-map .map-marker:active { cursor: grabbing; }
 .map-card {
   z-index: 650;
   width: max-content;
