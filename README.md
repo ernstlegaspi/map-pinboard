@@ -1,8 +1,16 @@
 # Map Pinboard
 
-Drop a pin, drag it to refine the location, and return to your saved places after signing in. Hover a row to preview its marker, or select a row or marker to see the full address. Tap an empty spot on the map to clear a selection. With no pin selected, a single tap adds a pin.
+**[Open the live demo](https://map-pinboard-ernstlegaspi.netlify.app/)** and sign in with the reviewer credentials provided separately. After a period of inactivity, the server may take about a minute to wake up. The app retries automatically.
 
-On phones, the selected row shows the full address. In portrait, tap or drag the **Pin Lists** handle to expand the sheet. In landscape, the sidebar scrolls to the selected pin and the tooltip shows its number and coordinates. If you drag a pin over the list, the marker stays visible and the map pans on release to show the drop location.
+Click or tap the map to drop a pin. The list shows its coordinates and the address returned by OpenStreetMap Nominatim. Hover over a row to preview its marker, or select a row or marker to see the full address. Tap an empty spot to clear the selection. Confirming a deletion removes the pin from both the list and the map.
+
+## Bonus features
+
+- **Draggable pins** — Drag a marker to update its coordinates and address. If you drop it over the list, the map pans to keep the marker visible.
+- **`localStorage` persistence** — On refresh, the board shows the account’s last saved pins while it loads the latest data from PostgreSQL.
+- **Responsive layouts** — In portrait, tap or drag the **Pin Lists** handle to expand the bottom sheet. In landscape, the sidebar scrolls to the selected pin. Both layouts show the full address in the selected row.
+- **Animated transitions** — Pins drop into place, rows shift as the list changes, and deleted markers fade out with their rows. The app respects reduced motion preferences.
+- **Netlify deployment** — Netlify serves the React frontend and forwards `/api` requests to the Express backend on Render.
 
 ![Dropping three pins in Melbourne, previewing and dragging a pin, then cancelling and confirming deletion](docs/pinboard.gif)
 
